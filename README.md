@@ -1,0 +1,107 @@
+# kural-gpt
+
+**A tiny GPT, built from scratch, that learns to write Thirukkural-style couplets.**
+
+Thiruvalluvar wrote 1,330 kurals about 2,000 years ago, each exactly two lines of 4 + 3 words in
+the *kural venba* meter. This repo builds a ~15M-parameter GPT from first principles, teaches it
+Tamil on Wikipedia, fine-tunes it on the Kural, and then **grades its poetry with an automatic
+meter exam**. No `from_pretrained`, no magic: every piece is small enough to read.
+
+> "கற்க கசடறக் கற்பவை கற்றபின்
+> நிற்க அதற்குத் தக." (Kural 391)
+> *Learn thoroughly what should be learnt, then live by it.* Good advice for a model, too.
+
+## What's inside
+
+| # | Notebook | You'll learn | Time | Runtime |
+|---|---|---|---|---|
+| 01 | [Tokenizer](notebooks/01_tokenizer.ipynb) | Why GPT-2 turns Tamil into confetti; BPE from scratch; training an 8k Tamil tokenizer | 20 min | CPU |
+| 02 | [GPT from scratch + pretraining](notebooks/02_pretrain.ipynb) | Self-attention by hand, the causal mask, a "can't cheat" test, pretraining on Tamil Wikipedia | 45 min | T4 GPU |
+| 03 | [Fine-tune on the Kural](notebooks/03_finetune_kural.ipynb) | Fine-tuning vs training from scratch on 60 KB of data; overfitting you can see | 15 min | T4 GPU |
+| 04 | [The meter exam](notebooks/04_eval_meter.ipynb) | Building an objective eval: 4+3 shape, venba feet (அசை), memorisation, attention heads that track the line break | 10 min | T4 GPU |
+| 05 | [Step 2 preview: Agaram 2.5B + QLoRA](notebooks/05_step2_agaram_qlora.ipynb) | Tokenizer face-off with a real Tamil LLM; QLoRA scaffold for the next step | draft | T4 GPU |
+
+Every notebook ends with a **✍️ Your turn** section. Those exercises are where most of the
+learning happens.
+
+```
+kuralgpt/
+  data.py       load the Kural + Tamil Wikipedia, chapter-level train/val split
+  tokenizer.py  character-level BPE for Tamil (Hugging Face tokenizers)
+  model.py      the whole GPT in ~150 lines (nanoGPT style)
+  train.py      the training loop: AdamW, warmup + cosine, mixed precision, best-val checkpoint
+  meter.py      the kural meter exam (Tamil syllable / asai parser + venba foot rules)
+  sample.py     generate kurals for a chapter theme
+```
+
+## Running it
+
+**On Colab** (free): open a notebook from the table above in Colab
+(*File → Open notebook → GitHub*, tick "include private repos" while this repo is private).
+The first cell clones the repo and, on Colab, stores data and checkpoints in your Google Drive
+so later notebooks can pick them up.
+
+While the repo is **private**, the clone step needs a token: create a fine-grained GitHub token
+with read access to this repo, and add it in Colab under 🔑 *Secrets* as `GH_TOKEN`. Once the repo
+is public, none of this is needed.
+
+**Locally:**
+
+```bash
+pip install -r requirements.txt
+jupyter lab notebooks/
+python -m pytest tests            # unit tests (CPU, seconds)
+./scripts/smoke_test.sh           # runs notebooks 01-04 on a tiny corpus (CPU, ~3 min)
+```
+
+The notebooks are generated from `scripts/build_notebooks.py`; edit that and re-run it, so
+the diffs stay readable.
+
+## The meter exam
+
+A kural venba has rules you can check with code, so the eval doesn't rely on "looks cool":
+
+1. **Shape:** two lines, 4 + 3 words.
+2. **Venba feet:** each word is split into syllable units (நேர் / நிரை). Every foot except the
+   last must have 2 units, or 3 ending in நேர். The last foot must be one unit, or two ending in
+   "u" (the நாள் / மலர் / காசு / பிறப்பு rule).
+3. **Memorisation:** does the output copy 4+ consecutive words from a real kural?
+4. **Real words:** what share of generated words exist in Wikipedia + the Kural?
+
+Calibration on the source text (from `tests/` and notebook 04):
+
+| | 4+3 shape | venba feet OK |
+|---|---|---|
+| Real kurals (ceiling) | 98.1% | 89.3% |
+| Random kural words arranged 4+3 | 100% | ~6% |
+
+The shape check alone can't tell real poetry from word salad; the foot check can. The checker
+is simplified (it ignores the தளை linking rules), which is why real kurals don't reach 100%.
+
+**Model results:** *run notebooks 01-04 and paste your table from `results/meter_eval.json` here.*
+
+## Data and licences
+
+- **Thirukkural text:** [tk120404/thirukkural](https://github.com/tk120404/thirukkural) (Apache-2.0).
+  Only the Tamil couplets and chapter names are used. The original work is in the public domain.
+- **Tamil Wikipedia:** [`wikimedia/wikipedia`](https://huggingface.co/datasets/wikimedia/wikipedia),
+  config `20231101.ta`, **CC BY-SA 4.0**. Credit: Tamil Wikipedia contributors.
+- Project Madurai is a lovely source of classical Tamil, but its reuse terms aren't clearly
+  stated, so it's left out by default.
+- Code in this repo: MIT.
+
+## The learning ladder
+
+This is **step 1** of a small ladder:
+
+1. ✅ **Tiny GPT from scratch** (this repo): understand what's inside.
+2. **QLoRA fine-tune of [Agaram 2.5B](https://huggingface.co/murai-labs/agaram-2.5b-instruct)**, a
+   Tamil-English model trained from scratch by Murai Labs on ~50B tokens. Same data split, same
+   meter exam, one comparison table. (Check the model card's licence before publishing.)
+3. Go deeper: DPO or interpretability (notebook 04 already finds a head that watches the line break).
+
+## Credits
+
+- Andrej Karpathy's [nanoGPT](https://github.com/karpathy/nanoGPT) and *Neural Networks: Zero to Hero*,
+  whose structure this model follows.
+- Thiruvalluvar, for the dataset and the 2,000-year head start.
