@@ -456,19 +456,31 @@ nb3 = [
     ## Experiment A: pretrained → fine-tuned
 
     Fine-tuning uses a **smaller learning rate** (we want to adjust, not erase, what it knows)
-    and more dropout (the dataset is tiny, so overfitting is the main danger). The training loop
-    keeps the checkpoint with the best *validation* loss, which is early stopping for free.
+    and more dropout (the dataset is tiny, so overfitting is the main danger).
+
+    **Which checkpoint do we keep?** The obvious answer is "lowest validation loss", i.e. early
+    stopping. Our first full run did exactly that, and it backfired: val loss on unseen chapters
+    bottomed out at step ~100, *before* the model had learned the 2-line, 4+3 shape, and the
+    saved model scored 4% on the venba check in notebook 04. Val loss measures "can you guess
+    the words of a kural you've never seen", which is mostly about content. We care about
+    *form*. So every 50 steps we sample a few kurals for **training** chapters and grade them
+    with the meter checker, and keep the checkpoint with the best meter score. (The held-out
+    chapters stay untouched for the final exam in notebook 04.)
     '''),
     code('''
     from kuralgpt.train import TrainConfig, train, load_checkpoint
+    from kuralgpt.sample import meter_score_fn
     ITERS = 30 if SMOKE else 1500
     ft_cfg = dict(batch_size=32, max_iters=ITERS, warmup_iters=5 if SMOKE else 50,
                   eval_interval=10 if SMOKE else 50, eval_iters=5 if SMOKE else 20)
+    # meter score on 4 *training* chapters x 8 samples: 0.2 two lines + 0.3 4+3 + 0.5 venba OK
+    score_chapters = sorted({k.chapter for k in train_k})[:4]
+    meter = meter_score_fn(tok, score_chapters, n=2 if SMOKE else 8)
 
     model_a = load_checkpoint("checkpoints/pretrained.pt", device=device, dropout=0.2)
     hist_a = train(model_a, train_ids, val_ids,
                    TrainConfig(lr=3e-4, min_lr=3e-5, out_path="checkpoints/kural_finetuned.pt", **ft_cfg),
-                   device=device)
+                   device=device, score_fn=meter)
     '''),
     md('''
     ## Experiment B: from scratch, Kural only
@@ -480,16 +492,20 @@ nb3 = [
     model_b = GPT(model_a.cfg).to(device)
     hist_b = train(model_b, train_ids, val_ids,
                    TrainConfig(lr=1e-3, min_lr=1e-4, out_path="checkpoints/kural_scratch.pt", **ft_cfg),
-                   device=device)
+                   device=device, score_fn=meter)
     '''),
     code('''
     import matplotlib.pyplot as plt
     fig, ax = plt.subplots(1, 2, figsize=(11, 4), sharey=True)
     for a, h, title in [(ax[0], hist_a, "A: pretrained → fine-tuned"), (ax[1], hist_b, "B: Kural only, from scratch")]:
         a.plot(h["iter"], h["train"], label="train"); a.plot(h["iter"], h["val"], label="val (unseen chapters)")
-        a.set_title(title); a.set_xlabel("step"); a.legend()
+        a2 = a.twinx(); a2.plot(h["iter"], h["score"], "g--", label="meter score"); a2.set_ylim(0, 1)
+        a.set_title(title); a.set_xlabel("step"); a.legend(loc="upper left"); a2.legend(loc="upper right")
     ax[0].set_ylabel("loss"); plt.show()
-    print(f"best val loss  A: {min(hist_a['val']):.2f}   B: {min(hist_b['val']):.2f}")
+    for name, h in [("A", hist_a), ("B", hist_b)]:
+        i = max(range(len(h["score"])), key=h["score"].__getitem__)
+        print(f"{name}: best val loss {min(h['val']):.2f} at step {h['iter'][h['val'].index(min(h['val']))]}, "
+              f"best meter score {h['score'][i]:.2f} at step {h['iter'][i]} (the one we keep)")
     '''),
     md('''
     **What to look for:** in B, train loss dives towards zero while val loss turns around and

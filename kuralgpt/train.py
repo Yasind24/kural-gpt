@@ -12,6 +12,7 @@ import os
 import time
 from contextlib import nullcontext
 from dataclasses import asdict, dataclass
+from typing import Callable
 
 import numpy as np
 import torch
@@ -109,8 +110,16 @@ def estimate_loss(model, splits: dict, block_size: int, tc: TrainConfig, device:
 
 
 def train(model: GPT, train_data: np.ndarray, val_data: np.ndarray, tc: TrainConfig,
-          device: str | None = None, log=print) -> dict:
-    """Train `model` in place. Returns a history dict you can plot."""
+          device: str | None = None, log=print,
+          score_fn: Callable[[GPT], float] | None = None) -> dict:
+    """Train `model` in place. Returns a history dict you can plot.
+
+    By default the saved checkpoint is the one with the lowest validation loss.
+    Pass `score_fn(model) -> float` (higher is better) to pick the checkpoint by
+    that score instead, e.g. the share of samples that pass the meter exam.
+    Val loss is a poor judge of *form*: on held-out Kural chapters it bottoms out
+    after ~100 fine-tuning steps, long before the model has learned 4+3.
+    """
     device = device or pick_device()
     torch.manual_seed(tc.seed)
     np.random.seed(tc.seed)
@@ -118,8 +127,9 @@ def train(model: GPT, train_data: np.ndarray, val_data: np.ndarray, tc: TrainCon
     opt = make_optimizer(model, tc, device)
     ctx, scaler = autocast_ctx(device)
     block = model.cfg.block_size
-    hist = {"iter": [], "train": [], "val": [], "lr": []}
+    hist = {"iter": [], "train": [], "val": [], "lr": [], "score": []}
     best_val = float("inf")
+    best_score, best_it = float("-inf"), -1
     t0 = time.time()
 
     for it in range(tc.max_iters + 1):
@@ -131,11 +141,22 @@ def train(model: GPT, train_data: np.ndarray, val_data: np.ndarray, tc: TrainCon
             losses = estimate_loss(model, {"train": train_data, "val": val_data}, block, tc, device, ctx)
             hist["iter"].append(it); hist["train"].append(losses["train"])
             hist["val"].append(losses["val"]); hist["lr"].append(lr)
-            log(f"iter {it:>5} | train {losses['train']:.3f} | val {losses['val']:.3f} "
-                f"| lr {lr:.2e} | {time.time() - t0:.0f}s")
-            if losses["val"] < best_val:
-                best_val = losses["val"]
-                save_checkpoint(model, tc.out_path, extra={"iter": it, "val_loss": best_val})
+            msg = (f"iter {it:>5} | train {losses['train']:.3f} | val {losses['val']:.3f} "
+                   f"| lr {lr:.2e}")
+            if score_fn is None:
+                if losses["val"] < best_val:
+                    best_val = losses["val"]
+                    save_checkpoint(model, tc.out_path, extra={"iter": it, "val_loss": best_val})
+            else:
+                sc = score_fn(model)
+                model.train()
+                hist["score"].append(sc)
+                msg += f" | score {sc:.3f}"
+                if sc > best_score:
+                    best_score, best_it, best_val = sc, it, losses["val"]
+                    save_checkpoint(model, tc.out_path,
+                                    extra={"iter": it, "val_loss": losses["val"], "score": sc})
+            log(f"{msg} | {time.time() - t0:.0f}s")
         if it == tc.max_iters:
             break
 
@@ -154,7 +175,11 @@ def train(model: GPT, train_data: np.ndarray, val_data: np.ndarray, tc: TrainCon
             torch.nn.utils.clip_grad_norm_(model.parameters(), tc.grad_clip)
             opt.step()
 
-    log(f"done. best val loss {best_val:.3f}, saved to {tc.out_path}")
+    if score_fn is None:
+        log(f"done. best val loss {best_val:.3f}, saved to {tc.out_path}")
+    else:
+        log(f"done. best score {best_score:.3f} at iter {best_it} (val loss {best_val:.3f}), "
+            f"saved to {tc.out_path}")
     return hist
 
 
