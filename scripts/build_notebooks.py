@@ -466,6 +466,11 @@ nb3 = [
     *form*. So every 50 steps we sample a few kurals for **training** chapters and grade them
     with the meter checker, and keep the checkpoint with the best meter score. (The held-out
     chapters stay untouched for the final exam in notebook 04.)
+
+    **Second lesson: reward novelty, too.** Our next run scored 83% on the venba check, but
+    79% of its couplets were word-for-word copies of training kurals. The easiest way to
+    write perfect venba is to recite Valluvar. So a sample that shares 4+ consecutive words
+    with any real kural now scores zero: we are selecting for *new* couplets in the right form.
     '''),
     code('''
     from kuralgpt.train import TrainConfig, train, load_checkpoint
@@ -473,9 +478,10 @@ nb3 = [
     ITERS = 30 if SMOKE else 1500
     ft_cfg = dict(batch_size=32, max_iters=ITERS, warmup_iters=5 if SMOKE else 50,
                   eval_interval=10 if SMOKE else 50, eval_iters=5 if SMOKE else 20)
-    # meter score on 4 *training* chapters x 8 samples: 0.2 two lines + 0.3 4+3 + 0.5 venba OK
+    # meter score on 4 *training* chapters x 8 samples: 0.2 two lines + 0.3 4+3 + 0.5 venba OK,
+    # and 0 for any sample that copies 4+ consecutive words from a real kural
     score_chapters = sorted({k.chapter for k in train_k})[:4]
-    meter = meter_score_fn(tok, score_chapters, n=2 if SMOKE else 8)
+    meter = meter_score_fn(tok, score_chapters, real_texts=[k.text for k in kurals], n=2 if SMOKE else 8)
 
     model_a = load_checkpoint("checkpoints/pretrained.pt", device=device, dropout=0.2)
     hist_a = train(model_a, train_ids, val_ids,

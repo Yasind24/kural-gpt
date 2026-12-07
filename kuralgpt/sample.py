@@ -35,22 +35,37 @@ def write_kurals(model, tok, chapter: str, n: int = 5, **kw) -> list[str]:
     return [t.strip() for t in generate_text(model, tok, EOT + format_kural(chapter), n=n, **kw)]
 
 
-def meter_score_fn(tok, chapters: list[str], n: int = 8, max_new_tokens: int = 50,
-                   temperature: float = 0.8, seed: int = 0):
+def meter_score_fn(tok, chapters: list[str], real_texts: list[str] | None = None, n: int = 8,
+                   max_new_tokens: int = 50, temperature: float = 0.8, seed: int = 0,
+                   max_copy_run: int = 3):
     """Build a `score_fn` for `train()`: sample n kurals per chapter and grade them.
 
-    Score = 0.2 * two lines + 0.3 * 4+3 shape + 0.5 * venba feet OK, so early
-    progress on the shape counts before any sample passes the full venba check.
+    Each sample earns 0.2 for two lines + 0.3 for the 4+3 shape + 0.5 if every
+    venba foot is legal, so early progress on the shape counts before any sample
+    passes the full check. The score is the mean over samples.
+
+    With `real_texts`, a sample that shares more than `max_copy_run` consecutive
+    words with a real kural earns 0. Without this, the best "meter score" is
+    simply reciting memorised kurals (our second run: 83% venba OK, 79% copies).
     Use *training* chapters here and keep the held-out ones for the final exam.
     """
-    from .meter import score
+    from .meter import _PUNCT, build_ngrams, check, longest_shared_run
+
+    grams = build_ngrams(real_texts) if real_texts else None
 
     def fn(model) -> float:
         torch.manual_seed(seed)
         texts = [t for ch in chapters
                  for t in write_kurals(model, tok, ch, n=n, temperature=temperature,
                                        max_new_tokens=max_new_tokens)]
-        r = score(texts)
-        return 0.2 * r["two_lines"] + 0.3 * r["shape_4_3"] + 0.5 * r["venba_ok"]
+        total = 0.0
+        for t in texts:
+            c = check(t)
+            if grams is not None:
+                words = [w.strip(_PUNCT) for line in c.words for w in line]
+                if longest_shared_run(words, grams) > max_copy_run:
+                    continue
+            total += 0.2 * c.two_lines + 0.3 * c.shape_4_3 + 0.5 * c.venba_ok
+        return total / max(len(texts), 1)
 
     return fn
