@@ -78,7 +78,38 @@ Calibration on the source text (from `tests/` and notebook 04):
 The shape check alone can't tell real poetry from word salad; the foot check can. The checker
 is simplified (it ignores the தளை linking rules), which is why real kurals don't reach 100%.
 
-**Model results:** *run notebooks 01-04 and paste your table from `results/meter_eval.json` here.*
+### Model results (Colab, December 2026)
+
+100 kurals per model, sampled for 5 chapters the model never saw in fine-tuning:
+
+| | two lines | 4+3 shape | venba feet OK | exact copy of a real kural | copies 4+ words |
+|---|---|---|---|---|---|
+| Pretrained on Wikipedia only | 13% | 0% | 0% | 0% | 0% |
+| B: Kural only, from scratch | 80% | 19% | 8% | 0% | 2% |
+| **A: pretrained + fine-tuned** | **69%** | **33%** | **25%** | **5%** | **15%** |
+
+The 13.8M-parameter model was pretrained on 34.6M tokens of Tamil Wikipedia (val loss 3.905).
+Pretraining clearly pays off: A beats B on every form metric.
+
+### How we picked the checkpoint (the interesting part)
+
+The same model, fine-tuned three times, only changing *which checkpoint we keep*:
+
+| Model A, checkpoint chosen by | venba feet OK | exact copies | new **and** venba OK |
+|---|---|---|---|
+| lowest validation loss (step 100) | 4% | 0% | 4 / 100 |
+| best meter score on training chapters | 83% | 79% | 9 / 100 |
+| best meter score, copies score zero (step 300) | 25% | 5% | **21 / 100** |
+
+1. **Val loss picked a model that hadn't learned the form.** On unseen chapters it bottoms
+   out after ~100 steps, because it measures "guess the words of a new kural", which is
+   about content, not shape.
+2. **A plain meter score picked a model that had memorised Valluvar.** The easiest way to
+   write perfect venba is to recite the 1,260 training kurals.
+3. **"Metrical *and* new"** (any sample sharing 4+ consecutive words with a real kural
+   scores zero) found the sweet spot at step 300, just before memorisation takes over.
+
+Goodhart's law, in miniature: whatever you select on is what you get.
 
 ## Data and licences
 
