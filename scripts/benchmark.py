@@ -74,7 +74,11 @@ class KuralGPT:
         self.block = self.model.cfg.block_size
         self.n_params = sum(p.numel() for p in self.model.parameters())
 
+    decoder = None  # set to a kuralgpt.sample.KuralDecoder for constrained decoding
+
     def compose(self, theme, seed):
+        if self.decoder is not None:
+            return self.decoder.write(theme, seed=seed)
         from kuralgpt.sample import write_kurals
         torch.manual_seed(seed)
         return write_kurals(self.model, self.tok, theme, n=1, max_new_tokens=50)[0]
@@ -234,12 +238,24 @@ if __name__ == "__main__":
     ap.add_argument("--refs", default="slm,kural-llm", help="comma list: slm, kural-llm, or none")
     ap.add_argument("--poems", type=int, default=500)
     ap.add_argument("--out", default="results/benchmark.json")
+    ap.add_argument("--constrained", action="store_true",
+                    help="also score each checkpoint with KuralDecoder (form-constrained decoding)")
+    ap.add_argument("--tries", type=int, default=24, help="samples per word for --constrained")
     a = ap.parse_args()
     models = []
     for ck in a.ckpt:
         m = KuralGPT(ck, a.tokenizer)
         m.name = "kural-gpt " + os.path.basename(ck)
         models.append(m)
+        if a.constrained:
+            from functools import partial
+            from kuralgpt.sample import KuralDecoder
+            c = KuralGPT(ck, a.tokenizer)
+            c.name = m.name + " + constrained"
+            dec = KuralDecoder(c.model, c.tok, real_texts=real_kurals())
+            dec.write = partial(dec.write, tries=a.tries)
+            c.decoder = dec
+            models.append(c)
     refs = a.refs.split(",")
     if "slm" in refs:
         models.append(HFCausal("thekarthikeyansekar/thirukkural-multilingual-slm", "thirukkural-multilingual-slm"))

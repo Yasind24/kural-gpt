@@ -62,3 +62,18 @@ def test_strict_meter_thalai_and_elision():
     # word-swapped fake (KuralBench venba_check style): feet are legal, the links are not
     fake = "கற்றதனால் ஆய பயனென்கொல் தொழாஅர்\nநற்றாள் வாலறிவன் எனின்."
     assert check(fake).venba_ok and not check(fake).venba_strict
+
+
+def test_constrained_decoder_always_gives_4_3():
+    from kuralgpt.model import GPT, GPTConfig
+    from kuralgpt.sample import KuralDecoder
+    from kuralgpt.tokenizer import train_tokenizer
+    from kuralgpt.data import EOT, format_kural
+    texts = [format_kural("கல்வி", k.text) + EOT for k in load_kurals()[:300]]
+    tok = train_tokenizer(texts, vocab_size=600)
+    torch.manual_seed(0)
+    model = GPT(GPTConfig(vocab_size=tok.get_vocab_size(), n_layer=1, n_head=2, n_embd=32, block_size=128))
+    dec = KuralDecoder(model, tok, real_texts=[k.text for k in load_kurals()])
+    for seed in range(3):
+        out = dec.write("கல்வி", seed=seed, tries=8)
+        assert check(out).shape_4_3, out
