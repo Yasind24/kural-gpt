@@ -75,8 +75,22 @@ Calibration on the source text (from `tests/` and notebook 04):
 | Real kurals (ceiling) | 98.1% | 89.3% |
 | Random kural words arranged 4+3 | 100% | ~6% |
 
-The shape check alone can't tell real poetry from word salad; the foot check can. The checker
-is simplified (it ignores the தளை linking rules), which is why real kurals don't reach 100%.
+The shape check alone can't tell real poetry from word salad; the foot check can.
+
+### Strict check (`venba_strict`), validated against KuralBench
+
+The simple check above ignores the தளை linking rules between feet. Scored against the 2,632
+yes/no items of [KuralBench](https://huggingface.co/datasets/Kural-Bench/kural-bench)
+`venba_check` (real kurals vs. word-swapped fakes), it turned out to be a pushover:
+
+| | accuracy | real kurals accepted | fakes accepted |
+|---|---|---|---|
+| simple (`venba_ok`) | 68.0% | 91.8% | 55.8% |
+| strict (`venba_strict`: + வெண்டளை links + kutriyalukaram elision) | **99.1%** | 98.3% | **0.0%** |
+
+On the training text (tk120404, raw) the strict check passes 93.8% of kurals (the yaappu
+checker's base mode: 96.5%), and random kural words arranged 4+3 pass 0.1% (was ~7%).
+Details in `results/meter_validation.json`. `venba_ok` is kept so earlier results stay comparable.
 
 ### Model results (Colab, December 2026)
 

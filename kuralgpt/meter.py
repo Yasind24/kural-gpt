@@ -13,8 +13,12 @@ Venba rules we check (a simplified version of the real thing):
       (a 3-asai foot ending in nirai, a "kani" foot, is not allowed in venba)
     - the last foot is a single asai (நாள் / மலர்) or ner/nirai + a final "u"
       sound (காசு / பிறப்பு)
-We ignore the linking rule (தளை) between feet. That is a fine exercise if you
-want to go further.
+The simple check (`venba_ok`) ignores the linking rule (தளை) between feet.
+The strict check (`venba_strict`) adds it, plus kutriyalukaram elision (a final
+short "u" after a hard consonant drops before a vowel: வான்நின்று உலகம் scans as
+வான்நின் றுலகம்). Validated on KuralBench `venba_check` (2,632 yes/no items):
+simple 68.0% accuracy (accepts 56% of word-swapped fakes), strict 99.1%
+(accepts 98.3% of real kurals and 0% of fakes). See results/meter_validation.json.
 
 Everything here is pure Python so you can run it on any text.
 """
@@ -69,7 +73,10 @@ def letters(word: str) -> list[str]:
 
 def asai(word: str) -> list[str]:
     """Split a word into ner ('N') and nirai ('R') units."""
-    ls = letters(word)
+    return _asai_of_letters(letters(word))
+
+
+def _asai_of_letters(ls: list[str]) -> list[str]:
     units, i = [], 0
     while i < len(ls):
         if ls[i] == "C":                         # stray consonant: attach to previous unit
@@ -89,11 +96,48 @@ def ends_in_u(word: str) -> bool:
     return w.endswith("ு") or w.endswith("உ")
 
 
-def foot_ok(word: str, last: bool) -> bool:
-    a = asai(word)
+def foot_ok(word: str, last: bool, a: list[str] | None = None) -> bool:
+    a = asai(word) if a is None else a
     if last:
         return len(a) == 1 or (len(a) == 2 and ends_in_u(word))
     return len(a) == 2 or (len(a) == 3 and a[-1] == "N")
+
+
+VALLINAM = set("கசடதபற")
+_VOWEL_LETTERS = VOWELS_SHORT | VOWELS_LONG
+
+
+def _elides(word: str, nxt: str) -> bool:
+    """Kutriyalukaram: final short u after a hard consonant drops before a vowel."""
+    core = word.rstrip(_PUNCT)
+    return (bool(nxt) and nxt[0] in _VOWEL_LETTERS and len(core) >= 2
+            and core.endswith("ு") and core[-2] in VALLINAM)
+
+
+def scan(words: list[str]) -> list[list[str]]:
+    """Asai of each foot in a run of feet, applying elision across word boundaries."""
+    out = []
+    for i, w in enumerate(words):
+        ls = letters(w)
+        nxt = words[i + 1] if i + 1 < len(words) else ""
+        if len(ls) >= 2 and _elides(w, nxt):
+            ls = ls[:-1] + ["C"]
+        out.append(_asai_of_letters(ls))
+    return out
+
+
+def link_ok(a: list[str], b: list[str]) -> bool:
+    """Venba linking (வெண்டளை) from foot a to the next foot b.
+
+    மா முன் நிரை, விளம் முன் நேர் (2-asai feet); காய் முன் நேர் (3-asai feet ending in ner).
+    """
+    if not a or not b:
+        return False
+    if len(a) == 2:
+        return b[0] == ("R" if a[-1] == "N" else "N")
+    if len(a) == 3 and a[-1] == "N":
+        return b[0] == "N"
+    return False
 
 
 # ---- whole couplets ----------------------------------------------------------
@@ -106,8 +150,9 @@ class KuralCheck:
     shape_4_3: bool
     tamil_only: bool
     feet_ok: float             # fraction of feet obeying the venba foot rules
-    venba_ok: bool             # 4+3 and every foot ok
+    venba_ok: bool             # 4+3 and every foot ok (simple check)
     notes: list[str] = field(default_factory=list)
+    venba_strict: bool = False  # 4+3, feet ok after elision, and every link (தளை) ok
 
 
 def parse(text: str) -> list[str]:
@@ -131,7 +176,12 @@ def check(text: str) -> KuralCheck:
         notes.append(f"{len(words[0])}+{len(words[1])} words")
     if not tamil:
         notes.append("non-Tamil characters")
-    return KuralCheck(text, lines, words, two, shape, tamil, feet, shape and all(oks), notes)
+    strict = False
+    if shape:
+        A = scan(flat)
+        strict = (all(foot_ok(w, i == 6, A[i]) for i, w in enumerate(flat))
+                  and all(link_ok(A[i], A[i + 1]) for i in range(6)))
+    return KuralCheck(text, lines, words, two, shape, tamil, feet, shape and all(oks), notes, strict)
 
 
 def longest_shared_run(words: list[str], corpus_ngrams: dict[int, set]) -> int:
@@ -171,6 +221,7 @@ def score(samples: list[str], real_texts: list[str] | None = None,
         "tamil_only": sum(c.tamil_only for c in checks) / n,
         "feet_ok": sum(c.feet_ok for c in checks) / n,
         "venba_ok": sum(c.venba_ok for c in checks) / n,
+        "venba_strict": sum(c.venba_strict for c in checks) / n,
         "shapes": Counter(
             "+".join(str(len(w)) for w in c.words) if c.words else "empty" for c in checks
         ).most_common(5),
@@ -188,7 +239,7 @@ def score(samples: list[str], real_texts: list[str] | None = None,
 
 
 def format_report(name: str, rep: dict) -> str:
-    keys = ["two_lines", "shape_4_3", "feet_ok", "venba_ok", "tamil_only",
+    keys = ["two_lines", "shape_4_3", "feet_ok", "venba_ok", "venba_strict", "tamil_only",
             "exact_copies", "copied_4plus_words", "known_words"]
     cells = [f"{k} {rep[k]*100:5.1f}%" for k in keys if k in rep]
     return f"{name:<28} n={rep['n']:<4} " + " | ".join(cells)

@@ -53,3 +53,12 @@ def test_model_is_causal():
     c, _ = m(x)
     assert torch.allclose(a, c, atol=1e-5)          # explicit attention == fused attention
     assert m.attention_maps()[0].shape == (1, 2, 12, 12)
+
+
+def test_strict_meter_thalai_and_elision():
+    # Kural 11: வான்நின்று உலகம் needs kutriyalukaram elision to scan
+    real = "வான்நின்று உலகம் வழங்கி வருதலால்\nதான்அமிழ்தம் என்றுணரற் பாற்று."
+    assert check(real).venba_strict
+    # word-swapped fake (KuralBench venba_check style): feet are legal, the links are not
+    fake = "கற்றதனால் ஆய பயனென்கொல் தொழாஅர்\nநற்றாள் வாலறிவன் எனின்."
+    assert check(fake).venba_ok and not check(fake).venba_strict
