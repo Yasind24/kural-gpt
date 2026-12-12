@@ -876,7 +876,7 @@ nb5 = [
     train_ds, val_ds = to_ds(train_k), to_ds(val_k)
     args = TrainingArguments(output_dir="checkpoints/agaram-lora-run", num_train_epochs=3,
                              per_device_train_batch_size=16, gradient_accumulation_steps=1,
-                             learning_rate=2e-4, lr_scheduler_type="cosine", warmup_ratio=0.05,
+                             learning_rate=2e-4, lr_scheduler_type="cosine", warmup_steps=10,
                              logging_steps=10, eval_strategy="epoch", save_strategy="epoch",
                              load_best_model_at_end=True, metric_for_best_model="eval_loss",
                              save_total_limit=1, fp16=True, report_to=[], gradient_checkpointing=True)

@@ -130,6 +130,44 @@ kural-flavoured phrases, and the 14M model still leans on memorised lines. (The 
 row was measured before `write_best` began dropping copying candidates.) Meaning needs a
 model that knows more Tamil: see step 2 (Agaram 2.5B + QLoRA), with this decoder on top.
 
+### Step 2: Agaram 2.5B + QLoRA (Colab T4, December 2026)
+
+[Agaram 2.5B](https://huggingface.co/murai-labs/agaram-2.5b-instruct) (Apache-2.0), QLoRA r16 on
+all linear layers, 3 epochs on the same 1,260 training kurals (4 minutes on a T4). Validation
+loss was best after epoch 1 (0.484, then 0.504, 0.523), so the epoch-1 adapter is the one kept.
+Same 133 KuralBench themes, same scorers. Notebook: `05_step2_agaram_qlora`; numbers and every
+sample in `results/agaram_step2.json`.
+
+| | 14M fine-tuned | 14M constrained, best of 4 | Agaram zero-shot | Agaram + QLoRA | Agaram + QLoRA, constrained best of 4 |
+|---|---|---|---|---|---|
+| 4+3 shape | 27% | 100% | 0% | 92% | 100% |
+| strict meter | 8% | 99% | 0% | 86% | 99% |
+| **exact copy of a real kural** | 3% | n/a | 0% | **74%** | **41%** |
+| copies 3+ consecutive words | 41% | 34% | 21% | 92% | 56% |
+| KuralBench compose (needs originality) | 4% | 93% | 0% | 1% | 30% |
+| minutes for 133 kurals | 0.2 (CPU) | 5 (CPU) | 7 | 5 | 77 (T4) |
+
+**What this says:**
+
+1. **Agaram already knows the Thirukkural by heart.** Zero-shot, asked for a new kural, it
+   recites a real one (with a commentary). On venba5k it scores 0.47 bits/char against 3.06 for
+   the 14M model: it has very likely seen those poems in pretraining, so that column is not a
+   fair comparison and is left out above.
+2. **QLoRA unlocks the recitation, not composition.** Plain sampling gives near-perfect meter
+   because three quarters of the outputs are real kurals, word for word. The "held-out"
+   chapters aren't held out for Agaram either: 57% of its samples there are exact copies of
+   the very kurals we hid from fine-tuning.
+3. **With the decoder pushing it off memorised lines, the new couplets read better.** 40 of
+   133 pass KuralBench compose. By hand they are noticeably more fluent and more on-theme than
+   the 14M model's, for example *கேள்வி*: "எண்பொருள வாகச் செவிசேர்த்து இனிதாக / கேட்கப் பெறுதல்
+   இனிது". But many still recombine kural phrases, and at least one passing "original" is
+   a line from another classical poem (Avvaiyar's "அற்ற குளத்தின் அறுநீர்ப் பறவைபோல்"), which a
+   kural-only copy check cannot catch. Meaning still needs a Tamil reader's blind rating.
+
+Bigger model, same lesson as the checkpoint story below: a 2.5B model's easiest path to
+"perfect venba" is memory, so the eval has to punish copying from *all* Tamil verse, not just
+the 1,330 kurals.
+
 ### Model results (Colab, December 2026)
 
 100 kurals per model, sampled for 5 chapters the model never saw in fine-tuning:
@@ -178,9 +216,9 @@ Goodhart's law, in miniature: whatever you select on is what you get.
 This is **step 1** of a small ladder:
 
 1. ✅ **Tiny GPT from scratch** (this repo): understand what's inside.
-2. **QLoRA fine-tune of [Agaram 2.5B](https://huggingface.co/murai-labs/agaram-2.5b-instruct)**, a
+2. ✅ **QLoRA fine-tune of [Agaram 2.5B](https://huggingface.co/murai-labs/agaram-2.5b-instruct)**, a
    Tamil-English model trained from scratch by Murai Labs on ~50B tokens. Same data split, same
-   meter exam, one comparison table. (Check the model card's licence before publishing.)
+   meter exam, one comparison table (results above: it recites far more than it composes).
 3. Go deeper: DPO or interpretability (notebook 04 already finds a head that watches the line break).
 
 ## Credits
