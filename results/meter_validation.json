@@ -1,0 +1,30 @@
+{
+ "source": "KuralBench dev v1.4.0 venba_check (CC0) + source/kurals.jsonl",
+ "results": {
+  "venba_ok": {
+   "accuracy": 0.6800911854103343,
+   "real_accepted": 0.9179331306990881,
+   "fakes_accepted": 0.5577507598784195
+  },
+  "venba_strict": {
+   "accuracy": 0.9912613981762918,
+   "real_accepted": 0.9825227963525835,
+   "fakes_accepted": 0.0
+  },
+  "real_kurals_1330": {
+   "shape_4_3": 0.9992481203007518,
+   "venba_ok": 0.9157894736842105,
+   "venba_strict": 0.9721804511278196
+  },
+  "random_words_4_3": {
+   "shape_4_3": 1.0,
+   "venba_ok": 0.073,
+   "venba_strict": 0.001
+  },
+  "tk120404_raw_text_1330 (training text)": {
+   "venba_ok": 0.8932330827067669,
+   "venba_strict": 0.937593984962406,
+   "yaappu_base_checker_reference": 0.9654
+  }
+ }
+}

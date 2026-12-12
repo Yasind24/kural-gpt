@@ -53,3 +53,59 @@ def test_model_is_causal():
     c, _ = m(x)
     assert torch.allclose(a, c, atol=1e-5)          # explicit attention == fused attention
     assert m.attention_maps()[0].shape == (1, 2, 12, 12)
+
+
+def test_strict_meter_thalai_and_elision():
+    # Kural 11: வான்நின்று உலகம் needs kutriyalukaram elision to scan
+    real = "வான்நின்று உலகம் வழங்கி வருதலால்\nதான்அமிழ்தம் என்றுணரற் பாற்று."
+    assert check(real).venba_strict
+    # word-swapped fake (KuralBench venba_check style): feet are legal, the links are not
+    fake = "கற்றதனால் ஆய பயனென்கொல் தொழாஅர்\nநற்றாள் வாலறிவன் எனின்."
+    assert check(fake).venba_ok and not check(fake).venba_strict
+
+
+def test_constrained_decoder_always_gives_4_3():
+    from kuralgpt.model import GPT, GPTConfig
+    from kuralgpt.sample import KuralDecoder
+    from kuralgpt.tokenizer import train_tokenizer
+    from kuralgpt.data import EOT, format_kural
+    texts = [format_kural("கல்வி", k.text) + EOT for k in load_kurals()[:300]]
+    tok = train_tokenizer(texts, vocab_size=600)
+    torch.manual_seed(0)
+    model = GPT(GPTConfig(vocab_size=tok.get_vocab_size(), n_layer=1, n_head=2, n_embd=32, block_size=128))
+    dec = KuralDecoder(model, tok, real_texts=[k.text for k in load_kurals()])
+    for seed in range(3):
+        out = dec.write("கல்வி", seed=seed, tries=8)
+        assert check(out).shape_4_3, out
+
+
+def test_write_best_survives_benchmark_patching():
+    from functools import partial
+    from kuralgpt.model import GPT, GPTConfig
+    from kuralgpt.sample import KuralDecoder
+    from kuralgpt.data import EOT, format_kural
+    texts = [format_kural("கல்வி", k.text) + EOT for k in load_kurals()[:300]]
+    tok = train_tokenizer(texts, vocab_size=600)
+    torch.manual_seed(0)
+    model = GPT(GPTConfig(vocab_size=tok.get_vocab_size(), n_layer=1, n_head=2, n_embd=32, block_size=128))
+    dec = KuralDecoder(model, tok, real_texts=[k.text for k in load_kurals()])
+    dec.write = partial(dec.write_best, n=2, tries=4)   # what benchmark.py --best-of does
+    assert check(dec.write("கல்வி", seed=0)).shape_4_3
+
+
+def test_hf_decoder_with_byte_level_bpe():
+    from tokenizers import Tokenizer, models, pre_tokenizers, decoders, trainers
+    from transformers import GPT2Config, GPT2LMHeadModel, PreTrainedTokenizerFast
+    from kuralgpt.hf_decode import HFKuralDecoder
+    texts = [k.text for k in load_kurals()[:400]]
+    bt = Tokenizer(models.BPE())
+    bt.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False)
+    bt.decoder = decoders.ByteLevel()
+    bt.train_from_iterator(texts, trainers.BpeTrainer(vocab_size=800, special_tokens=["<|endoftext|>"],
+                                                      initial_alphabet=pre_tokenizers.ByteLevel.alphabet()))
+    tok = PreTrainedTokenizerFast(tokenizer_object=bt, eos_token="<|endoftext|>")
+    torch.manual_seed(0)
+    model = GPT2LMHeadModel(GPT2Config(vocab_size=len(tok), n_layer=1, n_head=2, n_embd=32, n_positions=512)).eval()
+    dec = HFKuralDecoder(model, tok, real_texts=[k.text for k in load_kurals()])
+    out = dec.write("கல்வி", seed=0, tries=6)
+    assert check(out).shape_4_3, out

@@ -75,8 +75,60 @@ Calibration on the source text (from `tests/` and notebook 04):
 | Real kurals (ceiling) | 98.1% | 89.3% |
 | Random kural words arranged 4+3 | 100% | ~6% |
 
-The shape check alone can't tell real poetry from word salad; the foot check can. The checker
-is simplified (it ignores the தளை linking rules), which is why real kurals don't reach 100%.
+The shape check alone can't tell real poetry from word salad; the foot check can.
+
+### Strict check (`venba_strict`), validated against KuralBench
+
+The simple check above ignores the தளை linking rules between feet. Scored against the 2,632
+yes/no items of [KuralBench](https://huggingface.co/datasets/Kural-Bench/kural-bench)
+`venba_check` (real kurals vs. word-swapped fakes), it turned out to be a pushover:
+
+| | accuracy | real kurals accepted | fakes accepted |
+|---|---|---|---|
+| simple (`venba_ok`) | 68.0% | 91.8% | 55.8% |
+| strict (`venba_strict`: + வெண்டளை links + kutriyalukaram elision) | **99.1%** | 98.3% | **0.0%** |
+
+On the training text (tk120404, raw) the strict check passes 93.8% of kurals (the yaappu
+checker's base mode: 96.5%), and random kural words arranged 4+3 pass 0.1% (was ~7%).
+Details in `results/meter_validation.json`. `venba_ok` is kept so earlier results stay comparable.
+
+### Benchmark (December 2026, `scripts/benchmark.py`, CPU)
+
+One couplet per KuralBench `compose` chapter theme (133), plus loss on 190 venba5k poems (venbas
+that are not kurals, so no model here trained on them; bits per character, lower is better).
+
+| | params | venba5k bits/char | strict meter | KuralBench compose |
+|---|---|---|---|---|
+| kural-gpt pretrained (Tamil Wikipedia only) | 13.9M | **3.06** | 0% | 0% |
+| kural-gpt fine-tuned (run 3) | 13.9M | 3.59 | **8.3%** | **3.8%** |
+| [Kural-LLM](https://huggingface.co/mogesh2004/Kural-LLM) (general Tamil GPT, MIT) | 91.6M | 3.97 | n/a | n/a |
+
+Fine-tuned on 1,330 kurals: two lines 67%, 4+3 shape 27%, simple meter 23% (the 25% reported
+above), strict meter 8%, exact copies 3%, reuses 4+ words from a real kural 15%. Fine-tuning costs
+general verse modelling (3.06 → 3.59 bits/char). Most failures are shape, not feet: a third of
+outputs aren't two lines. Full samples in `results/benchmark.json`.
+
+### Constrained decoding (`KuralDecoder` in `kuralgpt/sample.py`)
+
+Same model, no retraining. The decoder writes word by word, fixes the 4 + 3 layout, and
+resamples any word that breaks a foot or a வெண்டளை link, repeats a word, or copies 3+
+consecutive words of a real kural. `write_best` writes 4 and keeps the valid, non-copying
+one the model finds most likely.
+
+| | plain sampling | constrained | constrained, best of 4 |
+|---|---|---|---|
+| 4+3 shape | 27% | 100% | 100% |
+| strict meter | 8% | 74% | 99% |
+| KuralBench compose | 4% | 68% | 93% |
+| copies 3+ consecutive words | 41% | 45% | 34% |
+| second line lifted whole | 8% | 20% | 24% |
+| seconds per kural (Mac CPU) | 0.1 | 0.5 | 2.1 |
+
+**Read before quoting the 93%:** the decoder guarantees form, not meaning. Read by hand,
+none of 10 passing samples was a fully coherent couplet. Most were metrical strings of
+kural-flavoured phrases, and the 14M model still leans on memorised lines. (The best-of-4
+row was measured before `write_best` began dropping copying candidates.) Meaning needs a
+model that knows more Tamil: see step 2 (Agaram 2.5B + QLoRA), with this decoder on top.
 
 ### Model results (Colab, December 2026)
 
