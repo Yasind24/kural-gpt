@@ -91,3 +91,21 @@ def test_write_best_survives_benchmark_patching():
     dec = KuralDecoder(model, tok, real_texts=[k.text for k in load_kurals()])
     dec.write = partial(dec.write_best, n=2, tries=4)   # what benchmark.py --best-of does
     assert check(dec.write("கல்வி", seed=0)).shape_4_3
+
+
+def test_hf_decoder_with_byte_level_bpe():
+    from tokenizers import Tokenizer, models, pre_tokenizers, decoders, trainers
+    from transformers import GPT2Config, GPT2LMHeadModel, PreTrainedTokenizerFast
+    from kuralgpt.hf_decode import HFKuralDecoder
+    texts = [k.text for k in load_kurals()[:400]]
+    bt = Tokenizer(models.BPE())
+    bt.pre_tokenizer = pre_tokenizers.ByteLevel(add_prefix_space=False)
+    bt.decoder = decoders.ByteLevel()
+    bt.train_from_iterator(texts, trainers.BpeTrainer(vocab_size=800, special_tokens=["<|endoftext|>"],
+                                                      initial_alphabet=pre_tokenizers.ByteLevel.alphabet()))
+    tok = PreTrainedTokenizerFast(tokenizer_object=bt, eos_token="<|endoftext|>")
+    torch.manual_seed(0)
+    model = GPT2LMHeadModel(GPT2Config(vocab_size=len(tok), n_layer=1, n_head=2, n_embd=32, n_positions=512)).eval()
+    dec = HFKuralDecoder(model, tok, real_texts=[k.text for k in load_kurals()])
+    out = dec.write("கல்வி", seed=0, tries=6)
+    assert check(out).shape_4_3, out

@@ -173,6 +173,33 @@ class KuralLLM:
         return None  # general Tamil model, not trained to write kurals
 
 
+class LoadedHF:
+    """Wrap an already-loaded HF causal LM (e.g. Agaram 4-bit + LoRA) for run().
+
+    compose_fn(theme, seed) -> couplet text, or None to skip the compose task.
+    """
+
+    def __init__(self, model, tok, name, compose_fn=None, prefix=None, context=512):
+        self.model, self.tok, self.name, self.compose_fn = model, tok, name, compose_fn
+        self.prefix = self.tok.eos_token if prefix is None else prefix
+        self.block = context
+        self.n_params = sum(p.numel() for p in model.parameters())
+
+    def compose(self, theme, seed):
+        return self.compose_fn(theme, seed) if self.compose_fn else None
+
+    @torch.no_grad()
+    def nll(self, text):
+        dev = next(self.model.parameters()).device
+        ctx = self.tok.encode(self.prefix, add_special_tokens=False)
+        ids = self.tok.encode(text, add_special_tokens=False)
+        x = torch.tensor([(ctx + ids)[: self.block]], device=dev)
+        lp = torch.log_softmax(self.model(input_ids=x).logits[0, :-1].float(), -1)
+        tok_lp = lp.gather(1, x[0, 1:, None])[:, 0][len(ctx) - 1:]
+        return -tok_lp.sum().item(), _chars(text, x.shape[1] - len(ctx), len(ids)), \
+            self.tok.decode(ids) == text
+
+
 # ---------------------------------------------------------------- data
 def venba5k_poems(n=500):
     from huggingface_hub import hf_hub_download

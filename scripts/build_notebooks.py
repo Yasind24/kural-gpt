@@ -742,79 +742,216 @@ nb4 = [
 
 # =============================================================================
 nb5 = [
-    md(f'''
-    # 05 · Step 2 preview: QLoRA on Agaram 2.5B, same exam
+    md(f"""
+    # 05 · Step 2: QLoRA on Agaram 2.5B, same exam
     {badge("05_step2_agaram_qlora.ipynb")}
 
-    **Status: draft for step 2 of the learning ladder.** The tokenizer comparison (part 1) is
-    ready to run. The QLoRA part is a scaffold we'll finish and test together in step 2.
+    Our 14M model can be *forced* into perfect meter by `KuralDecoder` (KuralBench compose
+    4% → 93%), but what it says is mostly kural-flavoured nonsense. It simply doesn't know
+    enough Tamil. Step 2 asks: **does a real Tamil LLM, fine-tuned on the same 1,330 kurals,
+    write couplets that mean something, with the decoder keeping the meter honest?**
 
-    Agaram is a Tamil-English model from Murai Labs, trained from scratch on ~50B tokens on 8
-    H100s for about 6 days. Our model is the same recipe at roughly 1/170 of the size. The
-    question for step 2: **how much does scale buy on the same meter exam?**
+    [Agaram 2.5B](https://huggingface.co/murai-labs/agaram-2.5b) is a Tamil-English model
+    trained from scratch by Murai Labs on ~50B tokens. Licence: **Apache-2.0** (base and
+    instruct model cards, checked 2026-12-12).
 
-    ⚠️ **Check the licence before you publish anything.** The Agaram paper (arXiv 2610.18420)
-    said the weights' licence was "to be announced after legal review". Read the current model
-    card on Hugging Face and note the licence in your README.
-
-    Needs a GPU (T4 is enough for 4-bit QLoRA on a 2.5B model).
-    '''),
+    What this notebook does (T4 is enough; ~45 min on a T4, ~15 on an L4/A100):
+    1. Tokenizer face-off.
+    2. Zero-shot baseline: Agaram *instruct*, asked for a kural on each KuralBench theme.
+    3. QLoRA: Agaram *base* in 4-bit + LoRA adapters, trained on the kurals of 126 chapters.
+    4. The same benchmark as `scripts/benchmark.py`: KuralBench compose on 133 themes (plain
+       sampling and constrained decoding), the 7 held-out chapters, and venba5k bits/char.
+    5. Save the adapter and results to Drive.
+    """),
     SETUP,
-    md('''
+    code("""
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "transformers>=5.5", "peft>=0.17",
+                    "bitsandbytes>=0.46", "accelerate>=1.10", "huggingface_hub"], check=True)
+    import torch
+    print(torch.cuda.get_device_name(0) if torch.cuda.is_available() else "NO GPU: switch the runtime to a GPU")
+    """),
+    md("""
     ## 1. Tokenizer face-off
 
     Agaram uses a 64k-token byte-level BPE. Ours is 8k, character-level. Same text, who's thriftier?
-    '''),
-    code('''
-    AGARAM = "murai-labs/agaram-2.5b-instruct"   # verify the exact repo id on huggingface.co
+    """),
+    code("""
+    BASE, INSTRUCT = "murai-labs/agaram-2.5b", "murai-labs/agaram-2.5b-instruct"
     from transformers import AutoTokenizer
     from kuralgpt.data import load_kurals
     from kuralgpt.tokenizer import load_tokenizer, tokenizer_fertility, fertility
     kurals = load_kurals()
     texts = [k.text for k in kurals]
-    ours = load_tokenizer("data/tokenizer.json")
-    agaram_tok = AutoTokenizer.from_pretrained(AGARAM)
-    print(f"ours   (vocab {ours.get_vocab_size():>6,}): {tokenizer_fertility(ours, texts):.2f} tokens/word on the Kural")
-    print(f"Agaram (vocab {len(agaram_tok):>6,}): "
-          f"{fertility([len(agaram_tok(t, add_special_tokens=False).input_ids) for t in texts], texts):.2f} tokens/word")
-    '''),
-    md('''
-    ## 2. QLoRA fine-tune (scaffold)
+    tok = AutoTokenizer.from_pretrained(BASE)
+    print(f"Agaram (vocab {len(tok):>6,}): "
+          f"{fertility([len(tok(t, add_special_tokens=False).input_ids) for t in texts], texts):.2f} tokens/word")
+    if os.path.exists("data/tokenizer.json"):
+        ours = load_tokenizer("data/tokenizer.json")
+        print(f"ours   (vocab {ours.get_vocab_size():>6,}): {tokenizer_fertility(ours, texts):.2f} tokens/word")
+    print("eos:", tok.eos_token, tok.eos_token_id, "| newline ids:", tok.encode("\\n", add_special_tokens=False))
+    """),
+    md("""
+    ## 2. Benchmark helpers
 
-    The idea in one paragraph: load the 2.5B model in **4-bit** (so it fits in a T4's 15 GB),
-    freeze it, and train small **LoRA** adapter matrices (a few million parameters) on the same
-    1,260 training kurals with the same chapter-header format. Then generate for the same
-    held-out chapters and run `kuralgpt.meter.score`.
-    '''),
-    code('''
-    # pip install -q transformers peft bitsandbytes accelerate
-    import torch
+    `scripts/benchmark.py` runs the exact exam we used for the 14M model. Each model is wrapped
+    so it can (a) write a kural for a theme and (b) give its loss on unseen venbas.
+    """),
+    code("""
+    import json, time, gc
+    sys.path.insert(0, "scripts")
+    import benchmark as B
+    from kuralgpt import meter
+    from kuralgpt.data import EOT, format_kural, split_kurals
+    from kuralgpt.hf_decode import HFKuralDecoder
     from transformers import AutoModelForCausalLM, BitsAndBytesConfig
-    from peft import LoraConfig, get_peft_model
-    from kuralgpt.data import split_kurals, format_kural
+
+    THEMES = B.themes()                 # the 133 KuralBench compose themes
+    REAL = B.real_kurals()
+    train_k, val_k = split_kurals(kurals)
+    VAL_CHAPTERS = sorted({k.chapter for k in val_k})
+    print(len(THEMES), "themes | held-out chapters:", VAL_CHAPTERS)
 
     bnb = BitsAndBytesConfig(load_in_4bit=True, bnb_4bit_quant_type="nf4",
                              bnb_4bit_compute_dtype=torch.float16, bnb_4bit_use_double_quant=True)
-    base = AutoModelForCausalLM.from_pretrained(AGARAM, quantization_config=bnb, device_map="auto")
-    lora = LoraConfig(r=16, lora_alpha=32, lora_dropout=0.05, task_type="CAUSAL_LM",
-                      target_modules="all-linear")
-    model = get_peft_model(base, lora)
-    model.print_trainable_parameters()
+    os.makedirs("results", exist_ok=True)
+    ALL = {}
 
-    train_k, val_k = split_kurals(kurals)
-    train_texts = [format_kural(k.chapter, k.text).replace("<|endoftext|>", agaram_tok.eos_token) for k in train_k]
-    # TODO (step 2): tokenise train_texts, train ~2 epochs with transformers.Trainer or TRL's SFTTrainer,
-    # then generate for the held-out chapters and compare with notebook 04:
-    #   from kuralgpt.meter import score, format_report
-    #   print(format_report("Agaram + QLoRA", score(agaram_samples, real_texts=texts)))
-    '''),
-    md('''
-    ## What step 2 will add
-    - Train and compare: our 15M model vs Agaram zero-shot (just prompting) vs Agaram + QLoRA.
-    - The same meter exam for all three, in one table. If prompting alone gets close, that's a
-      finding too.
-    - Publish the adapter on Hugging Face with a model card that reports the exam scores.
-    '''),
+    def show(res):
+        for name, r in res["models"].items():
+            kb, mt = r.get("kuralbench_compose", {}), r.get("meter", {})
+            print(f"{name:<40} bits/char {r['venba5k_bits_per_char']:.3f}  "
+                  + (f"4+3 {mt['shape_4_3']:.0%}  strict {mt['venba_strict']:.0%}  "
+                     f"KB compose {kb['compose_score']:.0%}  copies3+ {mt['copied_3plus_words']:.0%}" if kb else ""))
+    """),
+    md("""
+    ## 3. Zero-shot baseline: just ask Agaram instruct
+
+    Same prompt KuralBench gives any chat model. If prompting alone writes good kurals,
+    that's a finding too.
+    """),
+    code("""
+    inst = AutoModelForCausalLM.from_pretrained(INSTRUCT, quantization_config=bnb, device_map="auto").eval()
+    itok = AutoTokenizer.from_pretrained(INSTRUCT)
+    SYS = "Reply with the two lines of the kural only, one per row, in Tamil script, with no translation, transliteration or commentary."
+
+    @torch.no_grad()
+    def zero_shot(theme, seed):
+        msg = [{"role": "user", "content": SYS + "\\n\\nWrite a new kural venba (two lines, 4 + 3 seers) on this theme: " + theme}]
+        ids = itok.apply_chat_template(msg, add_generation_prompt=True, return_tensors="pt", return_dict=True)["input_ids"].to(inst.device)
+        out = inst.generate(ids, max_new_tokens=60, do_sample=False, eos_token_id=2)
+        return itok.decode(out[0, ids.shape[1]:], skip_special_tokens=True).strip()
+
+    print(zero_shot("கல்வி", 0))
+    t0 = time.time()
+    res = B.run([B.LoadedHF(inst, itok, "Agaram instruct, zero-shot", zero_shot)], n_poems=500)
+    ALL.update(res["models"]); show(res); print(f"{time.time()-t0:.0f}s")
+    del inst; gc.collect(); torch.cuda.empty_cache()
+    """),
+    md("""
+    ## 4. QLoRA fine-tune on the kurals
+
+    Load the **base** model in 4-bit (≈2 GB), freeze it, and train LoRA adapters on every
+    linear layer. Same text format as our model, `<|endoftext|>அதிகாரம்: …\\n<line 1>\\n<line 2><|endoftext|>`,
+    and the same chapter-level split, so the 7 held-out chapters are never seen.
+    """),
+    code("""
+    from peft import LoraConfig, get_peft_model, prepare_model_for_kbit_training
+    from transformers import DataCollatorForLanguageModeling, Trainer, TrainingArguments
+    from datasets import Dataset
+
+    base = AutoModelForCausalLM.from_pretrained(BASE, quantization_config=bnb, device_map="auto")
+    base = prepare_model_for_kbit_training(base)
+    model = get_peft_model(base, LoraConfig(r=16, lora_alpha=32, lora_dropout=0.05,
+                                            task_type="CAUSAL_LM", target_modules="all-linear"))
+    model.print_trainable_parameters()
+    if tok.pad_token is None:
+        tok.pad_token = tok.eos_token
+
+    def to_ds(ks):
+        rows = [EOT + format_kural(k.chapter, k.text) for k in ks]       # EOT == Agaram's eos string
+        return Dataset.from_dict({"text": rows}).map(
+            lambda b: tok(b["text"], add_special_tokens=False, truncation=True, max_length=128),
+            batched=True, remove_columns=["text"])
+
+    train_ds, val_ds = to_ds(train_k), to_ds(val_k)
+    args = TrainingArguments(output_dir="checkpoints/agaram-lora-run", num_train_epochs=3,
+                             per_device_train_batch_size=16, gradient_accumulation_steps=1,
+                             learning_rate=2e-4, lr_scheduler_type="cosine", warmup_ratio=0.05,
+                             logging_steps=10, eval_strategy="epoch", save_strategy="epoch",
+                             load_best_model_at_end=True, metric_for_best_model="eval_loss",
+                             save_total_limit=1, fp16=True, report_to=[], gradient_checkpointing=True)
+    trainer = Trainer(model=model, args=args, train_dataset=train_ds, eval_dataset=val_ds,
+                      data_collator=DataCollatorForLanguageModeling(tok, mlm=False))
+    t0 = time.time(); trainer.train(); print(f"trained in {(time.time()-t0)/60:.1f} min")
+    print(trainer.evaluate())
+    model.save_pretrained("checkpoints/agaram-kural-lora"); tok.save_pretrained("checkpoints/agaram-kural-lora")
+    model.eval()
+    """),
+    md("""
+    ## 5. The exam: plain sampling vs constrained decoding
+
+    Plain sampling is the honest measure of what the model learned. Constrained decoding
+    (`HFKuralDecoder`, the same rules as `KuralDecoder`) shows what it can do with the meter
+    enforced. The question that matters: **do the valid couplets now mean something?**
+    """),
+    code("""
+    @torch.no_grad()
+    def plain(theme, seed):
+        torch.manual_seed(seed)
+        ids = tok(EOT + format_kural(theme), return_tensors="pt", add_special_tokens=False).input_ids.to(model.device)
+        out = model.generate(ids, do_sample=True, temperature=0.8, top_k=50, max_new_tokens=60,
+                             eos_token_id=tok.eos_token_id, pad_token_id=tok.eos_token_id)
+        return tok.decode(out[0, ids.shape[1]:], skip_special_tokens=True).strip()
+
+    dec = HFKuralDecoder(model, tok, real_texts=REAL)
+    def constrained(theme, seed):
+        return dec.write_best(theme, n=4, seed=seed, tries=24)
+
+    print("plain:      ", plain("கல்வி", 0))
+    print("constrained:", constrained("கல்வி", 0))
+    t0 = time.time()
+    res = B.run([B.LoadedHF(model, tok, "Agaram + QLoRA, plain", plain),
+                 B.LoadedHF(model, tok, "Agaram + QLoRA, constrained best-of-4", constrained)], n_poems=500)
+    ALL.update(res["models"]); show(res); print(f"{(time.time()-t0)/60:.1f} min")
+    """),
+    md("""
+    ### Held-out chapters only
+
+    The 133 KuralBench themes include the chapters Agaram was fine-tuned on. These 7 it never saw.
+    """),
+    code("""
+    held = {}
+    for name, fn in [("plain", plain), ("constrained", constrained)]:
+        samples = [fn(ch, seed=s) for ch in VAL_CHAPTERS for s in range(5)]
+        rep = meter.score(samples, real_texts=REAL); rep.pop("shapes", None)
+        held[name] = {"meter": rep, "samples": samples}
+        print(name, meter.format_report("held-out", rep))
+    ALL["Agaram + QLoRA, held-out chapters"] = held
+    """),
+    md("""
+    ## 6. Read them yourself
+
+    The numbers check form. Only a reader can check meaning. Below are 10 constrained couplets
+    that pass KuralBench compose. Do they *say* something, on theme?
+    """),
+    code("""
+    from kuralbench.score import venba_parts
+    r = ALL["Agaram + QLoRA, constrained best-of-4"]
+    good = [(t, s) for t, s in zip(THEMES, r["samples"]) if all(venba_parts(s).values())]
+    for t, s in good[:10]:
+        print(f"[{t}]\\n{s}\\n")
+    """),
+    code("""
+    out = {"note": "Agaram 2.5B (Apache-2.0) zero-shot and QLoRA, same exam as results/benchmark.json", "models": ALL}
+    json.dump(out, open("results/agaram_step2.json", "w"), ensure_ascii=False, indent=1)
+    print("saved results/agaram_step2.json (and the adapter in checkpoints/agaram-kural-lora)")
+    """),
+    md("""
+    ## ✍️ Your turn
+    1. Compare the table with the 14M model (README). Where did 180× more parameters help: form, copying, or meaning?
+    2. Try `r=64` or 5 epochs. Does the held-out eval loss keep falling, or does it start reciting?
+    3. Ask a Tamil reader to rate 20 couplets from each model blind (1-5 for meaning). That's the eval the meter can't do.
+    """),
 ]
 
 notebooks = {

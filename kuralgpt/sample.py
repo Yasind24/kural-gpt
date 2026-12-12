@@ -90,10 +90,11 @@ class KuralDecoder:
     `write_best` writes several and keeps the valid one the model finds most likely,
     a cheap way to favour fluent text over merely metrical text.
 
-    If no acceptable word turns up in `tries` samples, it keeps the best-scoring
+    If no acceptable word turns up among the `tries` samples, it keeps the best-scoring
     attempt (legal foot first), so the result can still fail the strict check.
-    This is the same idea as the yaappu project's constrained decoder, done with
-    rejection sampling instead of masking.
+    For each foot it samples `tries` candidate words in one batch and keeps the first
+    with the best score (the same idea as the yaappu project's constrained decoder,
+    done by sampling and filtering instead of masking).
     """
 
     def __init__(self, model, tok, real_texts: list[str] | None = None, max_word_tokens: int = 8):
@@ -117,12 +118,25 @@ class KuralDecoder:
         self.grams = build_ngrams(real_texts, max_n=3) if real_texts else None
         self._punct = _PUNCT
 
+    # --- backend hooks (overridden by kuralgpt.hf_decode.HFKuralDecoder) ---
+    def _prompt_ids(self, chapter: str) -> list[int]:
+        return self.tok.encode(EOT + format_kural(chapter)).ids
+
+    def _encode(self, text: str) -> list[int]:
+        return self.tok.encode(text).ids
+
+    def _context(self) -> int:
+        return self.model.cfg.block_size
+
+    def _forward(self, x):
+        logits, _ = self.model(x)
+        return logits
+
     @torch.no_grad()
     def _logits(self, ids):
         device = next(self.model.parameters()).device
-        x = torch.tensor([ids[-self.model.cfg.block_size:]], device=device)
-        logits, _ = self.model(x)
-        return logits[0, -1].float().cpu()
+        x = torch.tensor([ids[-self._context():]], device=device)
+        return self._forward(x)[0, -1].float().cpu()
 
     def _sample(self, logits, mask_out, temperature, top_k):
         logits = logits.clone()
@@ -133,24 +147,37 @@ class KuralDecoder:
             logits[logits < v[-1]] = -float("inf")
         return int(torch.multinomial(torch.softmax(logits, -1), 1))
 
-    def _word(self, ids, line_start, temperature, top_k):
-        """Sample one word after `ids`. Returns (token ids of the word, word string)."""
-        out = []
+    @torch.no_grad()
+    def _candidates(self, ids, line_start, k, temperature, top_k):
+        """Sample k candidate next words in one batch. Returns [(token ids, word string)]."""
+        device = next(self.model.parameters()).device
+        rows = [[] for _ in range(k)]
+        done = [False] * k
+        x = torch.tensor([ids] * k, device=device)
         for j in range(self.max_word_tokens):
-            logits = self._logits(ids + out)
+            logits = self._forward(x[:, -self._context():])[:, -1].float().cpu()
             if j == 0:
-                # first token of a word: after a space it must start with "▁";
-                # at the start of a line (prepend_scheme="never") it must not
-                mask = self.bad | (~self.starts if not line_start else self.starts)
-                t = self._sample(logits, mask, temperature, top_k)
+                # first token: after a space it must start a word ("▁"/"Ġ"); at a line start it must not
+                mask = self.bad | (self.starts if line_start else ~self.starts)
             else:
-                # inside a word: either continue it or stop (a "▁" token / newline / EOT would end it)
-                t = self._sample(logits, self.bad & ~self._enders(), temperature, top_k)
-                if self.starts[t] or t in (self.nl, self.eot):
-                    break
-            out.append(t)
-        word = self.tok.decode(out).strip()
-        return out, word
+                mask = self.bad & ~self._enders()   # continue the word, or end it (space / newline / EOT)
+            logits[:, mask] = -float("inf")
+            logits = logits / max(temperature, 1e-5)
+            if top_k:
+                v, _ = torch.topk(logits, min(top_k, logits.shape[-1]), dim=-1)
+                logits[logits < v[:, -1:]] = -float("inf")
+            nxt = torch.multinomial(torch.softmax(logits, -1), 1)[:, 0]
+            for r, t in enumerate(nxt.tolist()):
+                if done[r]:
+                    continue
+                if j > 0 and (self.starts[t] or t in (self.nl, self.eot)):
+                    done[r] = True
+                else:
+                    rows[r].append(t)
+            if all(done):
+                break
+            x = torch.cat([x, nxt[:, None].to(device)], dim=1)   # finished rows carry junk we ignore
+        return [(r, self.tok.decode(r).strip()) for r in rows]
 
     def _enders(self):
         m = torch.zeros_like(self.bad)
@@ -160,30 +187,24 @@ class KuralDecoder:
 
     def write(self, chapter: str, temperature: float = 0.8, top_k: int | None = 50, tries: int = 24,
               seed: int | None = None, avoid_copies: bool = True) -> str:
+        """One kural. `tries` candidate words are sampled (in one batch) for each of the 7 feet."""
         if seed is not None:
             torch.manual_seed(seed)
-        ids = self.tok.encode(EOT + format_kural(chapter)).ids
+        ids = self._prompt_ids(chapter)
         words: list[str] = []
         for pos in range(7):
-            line_start = pos in (0, 4)
-            best, best_score = None, -1
-            for _ in range(tries):
-                toks, w = self._word(ids, line_start, temperature, top_k)
-                if not w:
-                    continue
-                score = self._score(words, w, pos, avoid_copies)
-                if score > best_score:
-                    best, best_score = (toks, w), score
-                if score == 3:
-                    break
-            toks, w = best if best else self._word(ids, line_start, temperature, top_k)
+            cands = [c for c in self._candidates(ids, pos in (0, 4), tries, temperature, top_k) if c[1]]
+            if not cands:
+                cands = self._candidates(ids, pos in (0, 4), tries, temperature, top_k)
+            # keep the first candidate with the best score: the model's own order breaks ties
+            toks, w = max(cands, key=lambda c: self._score(words, c[1], pos, avoid_copies))
             words.append(w)
             ids = ids + toks
             if pos == 3:
                 ids.append(self.nl)
             elif pos == 6:
                 ids.append(self.eot)
-            # otherwise the next word's first token starts with "▁", which carries the space
+            # otherwise the next word's first token carries the space
         return " ".join(words[:4]) + "\n" + " ".join(words[4:])
 
     def _score(self, words, w, pos, avoid_copies):
@@ -213,12 +234,12 @@ class KuralDecoder:
     @torch.no_grad()
     def nll_per_token(self, chapter: str, text: str) -> float:
         """Mean negative log-likelihood of `text` as the model's answer to `chapter`."""
-        prompt = self.tok.encode(EOT + format_kural(chapter)).ids
-        body = self.tok.encode(text + EOT).ids
-        ids = (prompt + body)[-self.model.cfg.block_size:]
+        prompt = self._prompt_ids(chapter)
+        body = self._encode(text) + [self.eot]
+        ids = (prompt + body)[-self._context():]
         device = next(self.model.parameters()).device
         x = torch.tensor([ids], device=device)
-        logits, _ = self.model(x)
+        logits = self._forward(x)
         lp = torch.log_softmax(logits[0, :-1].float(), -1).gather(1, x[0, 1:, None])[:, 0]
         return -lp[-len(body):].mean().item()
 
