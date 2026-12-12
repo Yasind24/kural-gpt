@@ -108,6 +108,28 @@ above), strict meter 8%, exact copies 3%, reuses 4+ words from a real kural 15%.
 general verse modelling (3.06 → 3.59 bits/char). Most failures are shape, not feet: a third of
 outputs aren't two lines. Full samples in `results/benchmark.json`.
 
+### Constrained decoding (`KuralDecoder` in `kuralgpt/sample.py`)
+
+Same model, no retraining. The decoder writes word by word, fixes the 4 + 3 layout, and
+resamples any word that breaks a foot or a வெண்டளை link, repeats a word, or copies 3+
+consecutive words of a real kural. `write_best` writes 4 and keeps the valid, non-copying
+one the model finds most likely.
+
+| | plain sampling | constrained | constrained, best of 4 |
+|---|---|---|---|
+| 4+3 shape | 27% | 100% | 100% |
+| strict meter | 8% | 74% | 99% |
+| KuralBench compose | 4% | 68% | 93% |
+| copies 3+ consecutive words | 41% | 45% | 34% |
+| second line lifted whole | 8% | 20% | 24% |
+| seconds per kural (Mac CPU) | 0.1 | 0.5 | 2.1 |
+
+**Read before quoting the 93%:** the decoder guarantees form, not meaning. Read by hand,
+none of 10 passing samples was a fully coherent couplet. Most were metrical strings of
+kural-flavoured phrases, and the 14M model still leans on memorised lines. (The best-of-4
+row was measured before `write_best` began dropping copying candidates.) Meaning needs a
+model that knows more Tamil: see step 2 (Agaram 2.5B + QLoRA), with this decoder on top.
+
 ### Model results (Colab, December 2026)
 
 100 kurals per model, sampled for 5 chapters the model never saw in fine-tuning:

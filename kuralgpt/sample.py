@@ -223,9 +223,19 @@ class KuralDecoder:
         return -lp[-len(body):].mean().item()
 
     def write_best(self, chapter: str, n: int = 4, seed: int | None = None, **kw) -> str:
-        from .meter import check
+        """Write n kurals and keep the most likely one that scans and copies no 3-word run."""
+        from .meter import check, longest_shared_run
         if seed is not None:
             torch.manual_seed(seed)
-        cands = [self.write(chapter, **kw) for _ in range(n)]
-        valid = [c for c in cands if check(c).venba_strict] or cands
-        return min(valid, key=lambda c: self.nll_per_token(chapter, c))
+        # call the class method: benchmark.py may replace the instance's `write` with this one
+        cands = [KuralDecoder.write(self, chapter, **kw) for _ in range(n)]
+
+        def copies(c):
+            if self.grams is None:
+                return False
+            ws = [w.strip(self._punct) for ln in check(c).words for w in ln]
+            return longest_shared_run(ws, self.grams) >= 3
+
+        pool = ([c for c in cands if check(c).venba_strict and not copies(c)]
+                or [c for c in cands if check(c).venba_strict] or cands)
+        return min(pool, key=lambda c: self.nll_per_token(chapter, c))

@@ -77,3 +77,17 @@ def test_constrained_decoder_always_gives_4_3():
     for seed in range(3):
         out = dec.write("கல்வி", seed=seed, tries=8)
         assert check(out).shape_4_3, out
+
+
+def test_write_best_survives_benchmark_patching():
+    from functools import partial
+    from kuralgpt.model import GPT, GPTConfig
+    from kuralgpt.sample import KuralDecoder
+    from kuralgpt.data import EOT, format_kural
+    texts = [format_kural("கல்வி", k.text) + EOT for k in load_kurals()[:300]]
+    tok = train_tokenizer(texts, vocab_size=600)
+    torch.manual_seed(0)
+    model = GPT(GPTConfig(vocab_size=tok.get_vocab_size(), n_layer=1, n_head=2, n_embd=32, block_size=128))
+    dec = KuralDecoder(model, tok, real_texts=[k.text for k in load_kurals()])
+    dec.write = partial(dec.write_best, n=2, tries=4)   # what benchmark.py --best-of does
+    assert check(dec.write("கல்வி", seed=0)).shape_4_3
