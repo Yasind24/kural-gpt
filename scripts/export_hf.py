@@ -82,6 +82,12 @@ def export(ckpt: str, tok_path: str, out: str):
     hf.generation_config.pad_token_id = eot_id
     hf.save_pretrained(out)
     tok.save_pretrained(out)
+    # transformers 5 writes tokenizer_class "TokenizersBackend", which transformers 4 can't load
+    cfg_path = os.path.join(out, "tokenizer_config.json")
+    import json
+    cfg = json.load(open(cfg_path))
+    cfg["tokenizer_class"] = "PreTrainedTokenizerFast"
+    json.dump(cfg, open(cfg_path, "w"), ensure_ascii=False, indent=2)
     print(f"saved {out} (max logit diff {err:.2e}, {sum(p.numel() for p in hf.parameters())/1e6:.1f}M params)")
 
 

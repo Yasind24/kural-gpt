@@ -92,6 +92,22 @@ On the training text (tk120404, raw) the strict check passes 93.8% of kurals (th
 checker's base mode: 96.5%), and random kural words arranged 4+3 pass 0.1% (was ~7%).
 Details in `results/meter_validation.json`. `venba_ok` is kept so earlier results stay comparable.
 
+### Benchmark (December 2026, `scripts/benchmark.py`, CPU)
+
+One couplet per KuralBench `compose` chapter theme (133), plus loss on 190 venba5k poems (venbas
+that are not kurals, so no model here trained on them; bits per character, lower is better).
+
+| | params | venba5k bits/char | strict meter | KuralBench compose |
+|---|---|---|---|---|
+| kural-gpt pretrained (Tamil Wikipedia only) | 13.9M | **3.06** | 0% | 0% |
+| kural-gpt fine-tuned (run 3) | 13.9M | 3.59 | **8.3%** | **3.8%** |
+| [Kural-LLM](https://huggingface.co/mogesh2004/Kural-LLM) (general Tamil GPT, MIT) | 91.6M | 3.97 | n/a | n/a |
+
+Fine-tuned on 1,330 kurals: two lines 67%, 4+3 shape 27%, simple meter 23% (the 25% reported
+above), strict meter 8%, exact copies 3%, reuses 4+ words from a real kural 15%. Fine-tuning costs
+general verse modelling (3.06 → 3.59 bits/char). Most failures are shape, not feet: a third of
+outputs aren't two lines. Full samples in `results/benchmark.json`.
+
 ### Model results (Colab, December 2026)
 
 100 kurals per model, sampled for 5 chapters the model never saw in fine-tuning:

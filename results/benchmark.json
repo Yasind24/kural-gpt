@@ -329,7 +329,7 @@
   "thirukkural-multilingual-slm": {
    "params": 14755584,
    "venba5k_nats_per_char": 2.509128715509012,
-   "venba5k_bits_per_char": 3.6199075548169466,
+   "venba5k_bits_per_char": 4.09,
    "venba5k_roundtrip_ok": 0.0,
    "meter": {
     "n": 133,
@@ -485,7 +485,9 @@
     "What is the Adhikaram for the kural : அறனறிந்து number for Kural number 377 பவர் .? புணர்ச்சி அறத்துப்பால்",
     "What is Kural number for Kural number for Kural number for ' இற்பிறந்தார் समझाइये : की संख्या क्या है ? நட்பியல்"
    ],
-   "seconds": 8.819862127304077
+   "seconds": 8.819862127304077,
+   "venba5k_bits_per_char_decoded_chars": 3.6199075548169466,
+   "note": "Rescored on the poems' original characters (its decode inserts spaces, which inflated the character count). Other models changed by <0.01."
   },
   "Kural-LLM (mogesh2004)": {
    "params": 91593216,
@@ -503,5 +505,6 @@
    "venba5k_roundtrip_ok": 1.0,
    "seconds": 3.7838618755340576
   }
- }
+ },
+ "note": "Private reference: thirukkural-multilingual-slm has no licence or model card; do not quote its numbers publicly."
 }

@@ -51,6 +51,14 @@ def real_kurals():
     return ["\n".join(json.loads(l)["lines_ta"]) for l in open(f"{KB_DIR}/source/kurals.jsonl")]
 
 
+def _chars(text, scored, total):
+    """Characters of the ORIGINAL text covered by the scored tokens.
+
+    Counting decoded characters instead would flatter tokenizers whose decode adds spaces.
+    """
+    return len(text) if scored >= total else len(text) * scored / max(total, 1)
+
+
 # ---------------------------------------------------------------- models
 class KuralGPT:
     name = "kural-gpt"
@@ -81,8 +89,7 @@ class KuralGPT:
         lp = torch.log_softmax(logits[0, :-1].float(), -1)
         tgt = x[0, 1:]
         tok_lp = lp.gather(1, tgt[:, None])[:, 0][len(ctx) - 1:]
-        n_chars = len(self.tok.decode(ids[: x.shape[1] - len(ctx)]))
-        return -tok_lp.sum().item(), n_chars, self.tok.decode(ids) == text
+        return -tok_lp.sum().item(), _chars(text, x.shape[1] - len(ctx), len(ids)), self.tok.decode(ids) == text
 
 
 class HFCausal:
@@ -118,8 +125,7 @@ class HFCausal:
         logits = self.model(x).logits
         lp = torch.log_softmax(logits[0, :-1].float(), -1)
         nll = -lp.gather(1, x[0, 1:, None])[:, 0].sum().item()
-        dec = self.tok.decode(ids[: x.shape[1] - 1], skip_special_tokens=True)
-        return nll, len(dec), self.tok.decode(ids, skip_special_tokens=True) == text
+        return nll, _chars(text, x.shape[1] - 1, len(ids)), self.tok.decode(ids, skip_special_tokens=True) == text
 
 
 class KuralLLM:
@@ -157,8 +163,7 @@ class KuralLLM:
         x = torch.tensor([([bos] + ids)[: self.block]])
         lp = torch.log_softmax(self._logits(x)[0, :-1].float(), -1)
         nll = -lp.gather(1, x[0, 1:, None])[:, 0].sum().item()
-        dec = self.tok.decode(ids[: x.shape[1] - 1])
-        return nll, len(dec), self.tok.decode(ids) == text
+        return nll, _chars(text, x.shape[1] - 1, len(ids)), self.tok.decode(ids) == text
 
     def compose(self, theme, seed):
         return None  # general Tamil model, not trained to write kurals
