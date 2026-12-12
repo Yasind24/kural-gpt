@@ -84,7 +84,11 @@ class KuralDecoder:
       1. fixes the layout: 4 words, a line break, 3 words, end of text;
       2. rejects a sampled word (and samples again) when it breaks the meter: an
          illegal foot, or a broken வெண்டளை link with the word before it;
-      3. optionally rejects words that would copy 4+ consecutive words of a real kural.
+      3. rejects repeated words and punctuation before the last word;
+      4. optionally rejects words that would copy 3+ consecutive words of a real kural.
+
+    `write_best` writes several and keeps the valid one the model finds most likely,
+    a cheap way to favour fluent text over merely metrical text.
 
     If no acceptable word turns up in `tries` samples, it keeps the best-scoring
     attempt (legal foot first), so the result can still fail the strict check.
@@ -110,7 +114,7 @@ class KuralDecoder:
                 bad[i] = True
         self.starts, self.bad = starts, bad
         self.max_word_tokens = max_word_tokens
-        self.grams = build_ngrams(real_texts, max_n=4) if real_texts else None
+        self.grams = build_ngrams(real_texts, max_n=3) if real_texts else None
         self._punct = _PUNCT
 
     @torch.no_grad()
@@ -183,11 +187,15 @@ class KuralDecoder:
         return " ".join(words[:4]) + "\n" + " ".join(words[4:])
 
     def _score(self, words, w, pos, avoid_copies):
-        """3 = foot ok, link ok and not copying; 2 = foot+link ok; 1 = foot ok; 0 = bad foot; -1 = not a Tamil word."""
+        """3 = foot ok, link ok and no 3-word copy; 2 = foot+link ok; 1 = foot ok; 0 = bad foot; -1 = not a Tamil word."""
         from .meter import foot_ok, link_ok, scan
         core = w.rstrip(self._punct)
         if not _TAMIL_WORD.match(core) or core[1:2] == "\u0bcd":
             return -1
+        if core in {x.rstrip(self._punct) for x in words}:
+            return -1                      # no repeated words
+        if pos != 6 and core != w:
+            return -1                      # punctuation only after the last word
         seq = words + [w]
         A = scan(seq)            # elision on the previous word depends on this one
         a_prev_ok = True
@@ -195,8 +203,29 @@ class KuralDecoder:
             a_prev_ok = foot_ok(words[-1], False, A[-2]) and link_ok(A[-2], A[-1])
         if not foot_ok(w, pos == 6, A[-1]) or not a_prev_ok:
             return 0 if not foot_ok(w, pos == 6, A[-1]) else 1
-        if avoid_copies and self.grams is not None and len(seq) >= 4:
-            clean = [x.strip(self._punct) for x in seq[-4:]]
-            if tuple(clean) in self.grams.get(4, set()):
-                return 2
+        if avoid_copies and self.grams is not None and len(seq) >= 3:
+            clean = [x.strip(self._punct) for x in seq[-3:]]
+            if tuple(clean) in self.grams.get(3, set()):
+                return 2                   # would copy 3+ consecutive words of a real kural
+
         return 3
+
+    @torch.no_grad()
+    def nll_per_token(self, chapter: str, text: str) -> float:
+        """Mean negative log-likelihood of `text` as the model's answer to `chapter`."""
+        prompt = self.tok.encode(EOT + format_kural(chapter)).ids
+        body = self.tok.encode(text + EOT).ids
+        ids = (prompt + body)[-self.model.cfg.block_size:]
+        device = next(self.model.parameters()).device
+        x = torch.tensor([ids], device=device)
+        logits, _ = self.model(x)
+        lp = torch.log_softmax(logits[0, :-1].float(), -1).gather(1, x[0, 1:, None])[:, 0]
+        return -lp[-len(body):].mean().item()
+
+    def write_best(self, chapter: str, n: int = 4, seed: int | None = None, **kw) -> str:
+        from .meter import check
+        if seed is not None:
+            torch.manual_seed(seed)
+        cands = [self.write(chapter, **kw) for _ in range(n)]
+        valid = [c for c in cands if check(c).venba_strict] or cands
+        return min(valid, key=lambda c: self.nll_per_token(chapter, c))

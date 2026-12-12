@@ -216,6 +216,10 @@ def run(models, n_poems=500, log=print):
         if samples[0] is not None:
             rep = meter.score(samples, real_texts=real)
             rep.pop("shapes", None)
+            grams = meter.build_ngrams(real)
+            ws = [[w.strip(meter._PUNCT) for ln in meter.check(x).words for w in ln] for x in samples]
+            rep["copied_3plus_words"] = sum(meter.longest_shared_run(w, grams) >= 3 for w in ws) / len(ws)
+            rep["repeated_words"] = sum(len(set(w)) < len(w) for w in ws) / len(ws)
             parts = [venba_parts(s) for s in samples]
             kb = {k: sum(p[k] for p in parts) / len(parts) for k in ("tamil", "shape", "metre", "original")}
             kb["compose_score"] = sum(all(p.values()) for p in parts) / len(parts)
@@ -241,6 +245,7 @@ if __name__ == "__main__":
     ap.add_argument("--constrained", action="store_true",
                     help="also score each checkpoint with KuralDecoder (form-constrained decoding)")
     ap.add_argument("--tries", type=int, default=24, help="samples per word for --constrained")
+    ap.add_argument("--best-of", type=int, default=1, help="with --constrained: write N, keep the most likely valid one")
     a = ap.parse_args()
     models = []
     for ck in a.ckpt:
@@ -253,7 +258,11 @@ if __name__ == "__main__":
             c = KuralGPT(ck, a.tokenizer)
             c.name = m.name + " + constrained"
             dec = KuralDecoder(c.model, c.tok, real_texts=real_kurals())
-            dec.write = partial(dec.write, tries=a.tries)
+            if a.best_of > 1:
+                c.name += f" best-of-{a.best_of}"
+                dec.write = partial(dec.write_best, n=a.best_of, tries=a.tries)
+            else:
+                dec.write = partial(dec.write, tries=a.tries)
             c.decoder = dec
             models.append(c)
     refs = a.refs.split(",")
