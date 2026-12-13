@@ -109,3 +109,11 @@ def test_hf_decoder_with_byte_level_bpe():
     dec = HFKuralDecoder(model, tok, real_texts=[k.text for k in load_kurals()])
     out = dec.write("கல்வி", seed=0, tries=6)
     assert check(out).shape_4_3, out
+    # the KV-cache path samples exactly what the plain path does
+    from kuralgpt.sample import KuralDecoder
+    ids = dec._prompt_ids("கல்வி")
+    torch.manual_seed(1)
+    plain = KuralDecoder._candidates(dec, ids, True, 6, 0.8, 50)
+    torch.manual_seed(1)
+    cached = dec._candidates(ids, True, 6, 0.8, 50)
+    assert [w for _, w in plain] == [w for _, w in cached]

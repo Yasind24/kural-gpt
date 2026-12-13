@@ -53,3 +53,22 @@ class HFKuralDecoder(KuralDecoder):
 
     def _forward(self, x):
         return self.model(input_ids=x).logits
+
+    @torch.no_grad()
+    def _candidates(self, ids, line_start, k, temperature, top_k):
+        """Same as KuralDecoder._candidates, with a KV cache: the prompt is read once per word
+        and each new token costs one position instead of re-reading the whole context."""
+        device = next(self.model.parameters()).device
+        rows = [[] for _ in range(k)]
+        done = [False] * k
+        x = torch.tensor([ids[-self._context():]] * k, device=device)
+        out = self.model(input_ids=x, use_cache=True)
+        for j in range(self.max_word_tokens):
+            logits = out.logits[:, -1].float().cpu()
+            nxt = self._next_tokens(logits, j, line_start, temperature, top_k)
+            self._collect(rows, done, nxt, j)
+            if all(done) or j == self.max_word_tokens - 1:
+                break
+            out = self.model(input_ids=nxt[:, None].to(device), past_key_values=out.past_key_values,
+                             use_cache=True)
+        return [(r, self.tok.decode(r).strip()) for r in rows]
