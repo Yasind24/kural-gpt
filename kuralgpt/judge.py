@@ -174,7 +174,7 @@ def _pick(models: list[str], prefer: str | None) -> str:
         if "lite" not in prefer:          # "flash" means Flash, not Flash-Lite
             hit = [m for m in hit if "lite" not in m] or hit
         if hit:
-            return sorted(hit, key=lambda m: ("preview" in m, m))[0] if len(hit) > 1 else hit[0]
+            return sorted(hit, reverse=True)[0]       # newest version first
     for p in PREFERRED:
         hit = [m for m in models if p in m and "lite" not in m]
         if hit:
