@@ -20,6 +20,7 @@ meter exam**. No `from_pretrained`, no magic: every piece is small enough to rea
 | 03 | [Fine-tune on the Kural](notebooks/03_finetune_kural.ipynb) | Fine-tuning vs training from scratch on 60 KB of data; overfitting you can see | 15 min | T4 GPU |
 | 04 | [The meter exam](notebooks/04_eval_meter.ipynb) | Building an objective eval: 4+3 shape, venba feet (அசை), memorisation, attention heads that track the line break | 10 min | T4 GPU |
 | 05 | [Step 2 preview: Agaram 2.5B + QLoRA](notebooks/05_step2_agaram_qlora.ipynb) | Tokenizer face-off with a real Tamil LLM; QLoRA scaffold for the next step | draft | T4 GPU |
+| 06 | [Step 3a: does it mean anything?](notebooks/06_meaning_rerank.ipynb) | An LLM judge for meaning (and testing the judge), a letter-level copy check over classical verse, best-of-N reranking | 3 h | T4 GPU + Colab Pro |
 
 Every notebook ends with a **✍️ Your turn** section. Those exercises are where most of the
 learning happens.
@@ -32,6 +33,9 @@ kuralgpt/
   train.py      the training loop: AdamW, warmup + cosine, mixed precision, best-val checkpoint
   meter.py      the kural meter exam (Tamil syllable / asai parser + venba foot rules)
   sample.py     generate kurals for a chapter theme
+  judge.py      LLM judge for meaning (on-theme, grammar, sense, gloss)
+  verse.py      letter-level copy check against classical Tamil verse
+  rerank.py     best-of-N: filter copies, let the judge pick, evaluate
 ```
 
 ## Running it
@@ -168,6 +172,61 @@ Bigger model, same lesson as the checkpoint story below: a 2.5B model's easiest 
 "perfect venba" is memory, so the eval has to punish copying from *all* Tamil verse, not just
 the 1,330 kurals.
 
+### Step 3a: does it *mean* anything? (judge, wider copy check, best-of-16)
+
+Notebook `06_meaning_rerank`, Colab T4, December 2026. Three additions, no retraining:
+
+1. **A meaning judge** (`kuralgpt/judge.py`): an LLM scores each couplet 1-5 for on-theme,
+   grammar and sense, writes a one-line gloss, and names a source if it recognises a line.
+   Gemini 3.8 Flash picks, a *different* model (Gemini 3.1 Pro) grades, so the picker isn't
+   marking its own homework. Sanity test first, and the grader passes it: real kurals 4.8,
+   our 14M model's constrained couplets 2.3 (sense 1.25), random kural words 1.0.
+2. **A wider copy check** (`kuralgpt/verse.py`): ~255k passages of classical verse (the Kural,
+   nine Sentamizh Corpus texts, ~5,600 venba5k poems, mostly Naladiyar), matched on *letters*
+   so sandhi spellings can't hide a lifted line. A line is "borrowed" when 60%+ of its letter
+   3-grams sit in one reference line (0.8% of real kural lines trip it against the other
+   texts, 0% of random lines). Avvaiyar's Moothurai has no openly licensed copy we could
+   find, so that line is caught only by the judge's `source` field.
+3. **Best-of-16**: 16 constrained couplets per theme (2,112 in all), drop any that copy or
+   borrow, let the picker choose. Compared against "keep the likeliest" on the *same*
+   candidates.
+
+| | step 2 best-of-4 | likeliest of 4 | likeliest of 16, clean | judge's pick of 16 |
+|---|---|---|---|---|
+| KuralBench compose | 30% | 15% | 39% | **48%** |
+| strict meter | 99% | 100% | 100% | 100% |
+| copies 3+ consecutive kural words | 56% | 75% | 35% | 35% |
+| has a (near-)verbatim kural line | **79%** | 91% | 69% | 69% |
+| has a line of another classical poem | 4.5% | 0% | 3.8% | 4.5% |
+| compose **and** no borrowed line | 17% | 9% | 27% | 27% |
+| coherence, 1-5 (grader, 102 themes) | 3.87 | 4.46 | 3.74 | 3.49 |
+| original (no copied/borrowed line, judge names no source) | 18% | 8% | 22% | 22% |
+| **original and coherence ≥ 4** | **2 / 102** | 1 / 102 | 1 / 102 | 1 / 102 |
+
+**What this says:**
+
+1. **The 30% was flattering.** 79% of step 2's "best-of-4" couplets contain a kural line with a
+   letter or two changed (மக்கட்பேறு அல்ல பிற → மக்கட்பே றல்ல பிற). KuralBench's whole-couplet
+   similarity and our word n-gram check both missed them.
+2. **Coherence and recital are the same thing here.** The most "coherent" row is the one that
+   recites most (likeliest of 4: 4.46, 91% kural lines). Couplets that are genuinely new
+   average 1.8-2.1: the grader usually can't gloss them.
+3. **Reranking moves the benchmark, not the meaning.** The judge's pick lifts KuralBench
+   compose from 30% to 48%, but coherent *and* original couplets stay at about 1 in 100.
+   Only 2.2% of the 2,112 candidates were clean at all, and only 38 of 133 themes had even
+   one. A judge can only choose among what the model writes; it can't add meaning that
+   isn't there. Example of the best one: *வினைசெயல்வகை*: "கால மறிந்தாங் கிடமறிந்து
+   செய்வினையின் / மூல மறிந்தான் முடிவு" (grader's gloss: "He who understands the time, place
+   and root cause of an action will see it through"), still assembled from kural phrases.
+
+Caveats: the grader's Colab quota ran out after 102 of 133 themes, so coherence rows cover
+those 102 (form rows cover all 133). For speed the step-2 adapter was merged into a 16-bit
+base model; that model recites even more than the 4-bit one (likeliest of 4: 15% compose vs
+30%). KuralBench has two chapters named குறிப்பறிதல், which share candidates. Every candidate,
+pick and score is in `results/rerank_step3.json`. A blind sheet for Tamil readers (20 themes x
+{real kural, step 2, judge's pick}, shuffled) is in `results/human_rating/`; send only the
+`.xlsx`, not the answer key.
+
 ### Model results (Colab, December 2026)
 
 100 kurals per model, sampled for 5 chapters the model never saw in fine-tuning:
@@ -207,8 +266,12 @@ Goodhart's law, in miniature: whatever you select on is what you get.
   Only the Tamil couplets and chapter names are used. The original work is in the public domain.
 - **Tamil Wikipedia:** [`wikimedia/wikipedia`](https://huggingface.co/datasets/wikimedia/wikipedia),
   config `20231101.ta`, **CC BY-SA 4.0**. Credit: Tamil Wikipedia contributors.
+- **Copy check only (downloaded at run time, never trained on or stored here):**
+  [Sentamizh Corpus](https://github.com/indic-corpora/sentamizh-corpus) (Apache-2.0; its texts
+  were extracted from Project Madurai) and [venba5k](https://huggingface.co/datasets/RajuKandasamy/venba5k)
+  (GPL-3.0). The poems themselves are centuries old and in the public domain.
 - Project Madurai is a lovely source of classical Tamil, but its reuse terms aren't clearly
-  stated, so it's left out by default.
+  stated, so it's not used for training.
 - Code in this repo: MIT.
 
 ## The learning ladder
