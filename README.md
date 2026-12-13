@@ -11,6 +11,30 @@ meter exam**. No `from_pretrained`, no magic: every piece is small enough to rea
 > நிற்க அதற்குத் தக." (Kural 391)
 > *Learn thoroughly what should be learnt, then live by it.* Good advice for a model, too.
 
+## Results at a glance
+
+A learning project with honest numbers. It writes **metrically valid couplets; their meaning is
+still weak**, and it does not rival Valluvar.
+
+- **An LLM built end to end from scratch:** its own 8,192-token Tamil tokenizer (3 tokens per
+  word, against GPT-2's 24), a 14M-parameter GPT pretrained on Tamil Wikipedia, then
+  fine-tuned on the 1,330 kurals.
+- **Reads unseen venbas better than a model 6.6× its size:** 3.06 vs 3.97 bits per character
+  against [Kural-LLM](https://huggingface.co/mogesh2004/Kural-LLM) (91.6M).
+- **Caught and fixed its own flawed evaluation:** the first meter checker passed 56% of
+  word-swapped fakes; the strict one is 99.1% accurate on KuralBench `venba_check`.
+- **Constrained decoding** took KuralBench compose from 4% to 93% with no retraining. That
+  guarantees form, not meaning.
+- **Found memorisation at 2.5B:** after QLoRA, [Agaram 2.5B](https://huggingface.co/murai-labs/agaram-2.5b)
+  (Murai Labs, Apache-2.0) recited real kurals 74% of the time.
+- **Measured meaning, not just meter:** an LLM judge (checked against real kurals and nonsense
+  first) and a letter-level copy check over classical verse. Reranking raised KuralBench compose
+  from 30% to 48%, but couplets that are both new and meaningful stayed at about 1 in 100.
+
+**Known limits:** meaning is weak; outputs often borrow kural phrases; the copy check doesn't
+cover Avvaiyar's Moothurai (no openly licensed copy), so a borrowed Avvaiyar line can slip
+through, as one did in step 2.
+
 ## What's inside
 
 | # | Notebook | You'll learn | Time | Runtime |
@@ -276,13 +300,17 @@ Goodhart's law, in miniature: whatever you select on is what you get.
 
 ## The learning ladder
 
-This is **step 1** of a small ladder:
+Three steps, done in December 2026:
 
 1. ✅ **Tiny GPT from scratch** (this repo): understand what's inside.
 2. ✅ **QLoRA fine-tune of [Agaram 2.5B](https://huggingface.co/murai-labs/agaram-2.5b-instruct)**, a
    Tamil-English model trained from scratch by Murai Labs on ~50B tokens. Same data split, same
    meter exam, one comparison table (results above: it recites far more than it composes).
-3. Go deeper: DPO or interpretability (notebook 04 already finds a head that watches the line break).
+3. ✅ **Measure meaning** (notebook 06): a judge, a wider copy check and best-of-16 reranking.
+   Reranking can't add meaning the model doesn't have.
+
+Paused here. Next, if it resumes: blind ratings from Tamil readers (`scripts/rating_sheet.py`)
+to check the judge, then training data that pairs each kural with its meaning, then DPO.
 
 ## Credits
 
