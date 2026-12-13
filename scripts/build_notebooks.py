@@ -954,12 +954,218 @@ nb5 = [
     """),
 ]
 
+# =============================================================================
+nb6 = [
+    md(f"""
+    # 06 · Step 3a: does it *mean* anything? A judge, a wider copy check, and best-of-N
+    {badge("06_meaning_rerank.ipynb")}
+
+    Step 2 ended with Agaram + QLoRA + the constrained decoder passing KuralBench compose on
+    30% of themes, but by hand the couplets read as *metrically valid, weak on meaning*, and
+    one "original" was really a line of Avvaiyar. Three fixes, no retraining:
+
+    1. **Measure meaning.** An LLM judge scores each couplet 1-5 for on-theme, grammar and
+       sense, with a one-line gloss (`kuralgpt/judge.py`). We check the judge first: does it
+       put real kurals above metrical nonsense?
+    2. **Widen the copy check** from the 1,330 kurals to ~70k lines of classical Tamil verse,
+       matched on letters so sandhi spellings can't hide a lifted line (`kuralgpt/verse.py`).
+    3. **Best-of-N with the judge.** Write N valid couplets per theme, drop copies, keep the
+       one the judge rates best (`kuralgpt/rerank.py`). Compare with "keep the likeliest" on
+       the *same* candidates, so the gap is what the judge adds.
+
+    Needs: the step-2 adapter in Drive (`checkpoints/agaram-kural-lora`, from notebook 05), a
+    GPU (T4 is fine), and **Colab Pro** for the built-in Gemini judge (`google.colab.ai`, no API
+    key). Without Colab Pro, set `GEMINI_API_KEY` and switch `BACKEND` below.
+    Writing 16 candidates for 133 themes takes roughly 1-2 hours on a T4. It saves as it goes,
+    so a disconnect only costs the theme in progress: just run the cells again.
+    """),
+    SETUP,
+    code("""
+    subprocess.run([sys.executable, "-m", "pip", "install", "-q", "transformers>=5.5", "peft>=0.17",
+                    "accelerate>=1.10", "huggingface_hub", "google-genai", "openpyxl"], check=True)
+    import json, time, gc, random
+    import torch
+    sys.path.insert(0, "scripts")
+    import benchmark as B
+    from kuralgpt.data import load_kurals, split_kurals
+    from kuralgpt.judge import Judge, colab_backend, gemini_backend, summarise
+    from kuralgpt.rerank import Checker, pick_judged, pick_likeliest, evaluate_many
+    from kuralgpt.verse import default_index
+
+    N = 16                 # candidates per theme (24 is better and 1.5x slower)
+    TRIES = 24             # samples per foot inside the decoder
+    BACKEND = "colab"      # "colab" (Colab Pro, free) or "gemini" (GEMINI_API_KEY)
+    RERANK_MODEL = "flash" # the judge that picks: fast and cheap
+    EVAL_MODEL = "pro"     # the judge that grades: a different, stronger model, so the
+                           # picker isn't marking its own homework
+    THEMES, REAL = B.themes(), B.real_kurals()
+    print(len(THEMES), "themes;", torch.cuda.get_device_name(0) if torch.cuda.is_available() else "NO GPU")
+    """),
+    md("""
+    ## 1. The wider copy check
+
+    Reference texts (downloaded now, not stored in the repo): the Kural (Apache-2.0), nine
+    classical works from the Sentamizh Corpus (Apache-2.0: Sangam anthologies, the two epics,
+    Thevaram, Divya Prabandham, Thirumanthiram) and ~5,000 venbas from venba5k (GPL-3.0),
+    which has the didactic poems (Avvaiyar, Naladiyar, ...). A generated line counts as
+    *borrowed* when 60% or more of its letter 3-grams sit inside one line of a reference poem.
+    On real kurals checked against the *other* texts that fires for 0.8% of lines, and for 0%
+    of random 4-word lines made of kural words.
+    """),
+    code("""
+    idx = default_index(REAL)
+    checker = Checker(REAL, idx)
+    avvai = "அற்ற குளத்தில் அறுநீர்ப் பறவைபோல்\\nஉற்றுழித் தீர்வார் உறவு"   # step 2's "original"
+    print("step 2's Avvaiyar line:", idx.borrowed(avvai) or "not caught (is venba5k loaded?)")
+
+    step2 = json.load(open("results/agaram_step2.json"))["models"]["Agaram + QLoRA, constrained best-of-4"]["samples"]
+    base = evaluate_many({"step 2 best-of-4": step2}, THEMES, checker)["step 2 best-of-4"]
+    print({k: round(v, 3) for k, v in base.items() if k != "n"})
+    """),
+    md("""
+    ## 2. The judges, and is the judge any good?
+
+    Before trusting a judge, give it a test it should pass: 20 real kurals (the ceiling),
+    20 couplets from our 14M model with the constrained decoder (metrical, mostly nonsense by
+    hand), and 20 random 4 + 3 strings of kural words (the floor). If it can't order those, its
+    scores below mean nothing. (It knows the real kurals by heart, so they are an easy ceiling.)
+    """),
+    code("""
+    def make(prefer):
+        if BACKEND == "colab":
+            gen, name = colab_backend(prefer)
+        else:
+            gen, name = gemini_backend("gemini-2.5-flash" if prefer == "flash" else "gemini-2.5-pro")
+        return Judge(gen, name=name, cache_path=f"results/judge_cache_{name.replace('/', '_')}.jsonl")
+
+    picker, grader = make(RERANK_MODEL), make(EVAL_MODEL)
+    print("picker:", picker.name, "| grader:", grader.name)
+    if picker.name == grader.name:
+        print("WARNING: only one judge model available; grader scores for the reranked row are biased upwards")
+
+    ks = load_kurals(); rng = random.Random(0)
+    real20 = rng.sample(ks, 20)
+    words = [w for k in ks for w in k.text.split()]
+    salad20 = [(k.chapter, " ".join(rng.sample(words, 4)) + "\\n" + " ".join(rng.sample(words, 3))) for k in real20]
+    small = json.load(open("results/benchmark_constrained.json"))["models"]
+    small = next(v["samples"] for k, v in small.items() if "constrained" in k)
+    th_all = B.themes()
+    small20 = [(th_all[i], small[i]) for i in rng.sample(range(len(small)), 20)]
+    calib = {}
+    for name, items in [("real kurals", [(k.chapter, k.text) for k in real20]),
+                        ("14M constrained", small20), ("random kural words", salad20)]:
+        calib[name] = summarise(grader.score(items))
+        print(f"{name:<20}", {k: round(v, 2) for k, v in calib[name].items()})
+    """),
+    md("""
+    ## 3. Load Agaram + the step-2 adapter
+
+    For speed we load the base model in 16-bit (≈5 GB, fits a T4) and merge the LoRA adapter,
+    instead of 4-bit. The decoder now keeps a KV cache, too. To check the switch didn't change
+    the model, section 5 rebuilds step 2's best-of-4 from the first 4 candidates.
+    """),
+    code("""
+    from transformers import AutoModelForCausalLM, AutoTokenizer
+    from peft import PeftModel
+    from kuralgpt.hf_decode import HFKuralDecoder
+    ADAPTER = "checkpoints/agaram-kural-lora"
+    assert os.path.isdir(ADAPTER), "run notebook 05 first (it saves the adapter to Drive)"
+    tok = AutoTokenizer.from_pretrained(ADAPTER)
+    dt = torch.bfloat16 if torch.cuda.get_device_capability()[0] >= 8 else torch.float16   # T4: fp16
+    model = AutoModelForCausalLM.from_pretrained("murai-labs/agaram-2.5b", dtype=dt, device_map="auto")
+    model = PeftModel.from_pretrained(model, ADAPTER).merge_and_unload().eval()
+    dec = HFKuralDecoder(model, tok, real_texts=REAL)
+    t0 = time.time(); print(dec.write("கல்வி", seed=0, tries=TRIES)); print(f"{time.time()-t0:.1f}s per kural")
+    """),
+    md("""
+    ## 4. Write N candidates per theme (resumable)
+    """),
+    code("""
+    CANDS = "results/rerank_candidates.jsonl"
+    done = {}
+    if os.path.exists(CANDS):
+        for line in open(CANDS, encoding="utf-8"):
+            r = json.loads(line); done[r["theme"]] = r["candidates"]
+    t0 = time.time(); todo = [t for t in THEMES if t not in done or len(done[t]) < N]
+    for j, theme in enumerate(todo):
+        have = done.get(theme, [])
+        for i in range(len(have), N):
+            text = dec.write(theme, seed=1000 * THEMES.index(theme) + i, tries=TRIES)
+            have.append({"text": text, "nll": dec.nll_per_token(theme, text)})
+        done[theme] = have
+        with open(CANDS, "a", encoding="utf-8") as f:
+            f.write(json.dumps({"theme": theme, "candidates": have}, ensure_ascii=False) + "\\n")
+        el = time.time() - t0
+        print(f"{j+1}/{len(todo)} {theme}: {el/60:.1f} min, ~{el/(j+1)*(len(todo)-j-1)/60:.0f} min left")
+    """),
+    md("""
+    ## 5. Pick one per theme, four ways
+
+    | row | how the couplet is chosen |
+    |---|---|
+    | step 2 best-of-4 | the published step-2 samples (4-bit model) |
+    | likeliest of 4 | step 2's rule rebuilt from our first 4 candidates (checks the fp16 switch) |
+    | likeliest of N, clean | lowest loss among the N that pass strict meter and copy nothing (wide check) |
+    | **judge's pick of N** | the same clean candidates, the picker judge chooses |
+    """),
+    code("""
+    C = {t: [checker.annotate(c["text"], c["nll"]) for c in done[t]] for t in THEMES}
+    picks = {"step 2 best-of-4": step2,
+             "likeliest of 4": [pick_likeliest(C[t][:4]).text for t in THEMES],
+             f"likeliest of {N}, clean": [pick_likeliest(C[t], wide=True).text for t in THEMES]}
+    t0 = time.time()
+    judged = [pick_judged(t, C[t], picker) for t in THEMES]
+    picks[f"judge's pick of {N}"] = [c.text for c in judged]
+    print(f"picked in {(time.time()-t0)/60:.1f} min;",
+          sum(any(c.clean for c in C[t]) for t in THEMES), "of", len(THEMES), "themes had a clean candidate")
+    """),
+    md("""
+    ## 6. Results
+
+    Graded by the *other* judge, all four rows' couplets for a theme side by side.
+    """),
+    code("""
+    R = evaluate_many(picks, THEMES, checker, grader)
+    cols = [("kuralbench_compose", "KB compose"), ("strict", "strict"), ("copies_3plus_kural_words", "copies 3+ words"),
+            ("borrowed_line_kural", "kural line"), ("borrowed_line_other_poem", "other poem's line"),
+            ("compose_and_no_borrowed_line", "compose + no borrowed line")]
+    print(f"{'':<24}" + "".join(f"{h:>15}" for _, h in cols) + f"{'coherence':>11}{'≥4':>6}")
+    for name, r in R.items():
+        print(f"{name:<24}" + "".join(f"{r[k]:>15.0%}" for k, _ in cols)
+              + f"{r['judge']['coherence']:>11.2f}{r['judge']['coherence_4plus']:>6.0%}")
+    out = {"note": "Step 3a: judge + wide copy check + best-of-N rerank on Agaram + QLoRA (step 2 adapter)",
+           "N": N, "tries": TRIES, "picker": picker.name, "grader": grader.name, "judge_calibration": calib,
+           "systems": R, "picks": picks, "themes": THEMES,
+           "judged_candidates": [[c.to_dict() for c in C[t]] for t in THEMES]}
+    json.dump(out, open("results/rerank_step3.json", "w"), ensure_ascii=False, indent=1)
+    print("saved results/rerank_step3.json")
+    """),
+    md("""
+    ## 7. Read them yourself
+
+    The judge's pick for 12 themes, with the grader's gloss. Does the gloss match what you read?
+    """),
+    code("""
+    jp = R[f"judge's pick of {N}"]
+    for t, s, sc in list(zip(THEMES, picks[f"judge's pick of {N}"], jp["judge_scores"]))[:12]:
+        print(f"[{t}] coherence {sc['coherence']:.1f}\\n{s}\\n  → {sc['gloss']}\\n")
+    """),
+    md("""
+    ## ✍️ Your turn
+    1. Set `N = 24`. Does coherence keep rising, or does it flatten (the model simply never writes a good one)?
+    2. Swap picker and grader. How much does the score move when a model grades its own picks?
+    3. Run `python scripts/rating_sheet.py` and give the sheet to three Tamil readers. Do they agree with the judge?
+    4. Best-of-N only *selects*. Step 3b (DPO) trains the model on the judge's preferences, so it writes better ones in the first place.
+    """),
+]
+
 notebooks = {
     "01_tokenizer.ipynb": nb1,
     "02_pretrain.ipynb": nb2,
     "03_finetune_kural.ipynb": nb3,
     "04_eval_meter.ipynb": nb4,
     "05_step2_agaram_qlora.ipynb": nb5,
+    "06_meaning_rerank.ipynb": nb6,
 }
 
 if __name__ == "__main__":

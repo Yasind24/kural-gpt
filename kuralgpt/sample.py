@@ -147,6 +147,29 @@ class KuralDecoder:
             logits[logits < v[-1]] = -float("inf")
         return int(torch.multinomial(torch.softmax(logits, -1), 1))
 
+    def _next_tokens(self, logits, j, line_start, temperature, top_k):
+        """Mask and sample one token per row for position j of a word."""
+        if j == 0:
+            # first token: after a space it must start a word ("▁"/"Ġ"); at a line start it must not
+            mask = self.bad | (self.starts if line_start else ~self.starts)
+        else:
+            mask = self.bad & ~self._enders()   # continue the word, or end it (space / newline / EOT)
+        logits[:, mask] = -float("inf")
+        logits = logits / max(temperature, 1e-5)
+        if top_k:
+            v, _ = torch.topk(logits, min(top_k, logits.shape[-1]), dim=-1)
+            logits[logits < v[:, -1:]] = -float("inf")
+        return torch.multinomial(torch.softmax(logits, -1), 1)[:, 0]
+
+    def _collect(self, rows, done, nxt, j):
+        for r, t in enumerate(nxt.tolist()):
+            if done[r]:
+                continue
+            if j > 0 and (self.starts[t] or t in (self.nl, self.eot)):
+                done[r] = True
+            else:
+                rows[r].append(t)
+
     @torch.no_grad()
     def _candidates(self, ids, line_start, k, temperature, top_k):
         """Sample k candidate next words in one batch. Returns [(token ids, word string)]."""
@@ -156,24 +179,8 @@ class KuralDecoder:
         x = torch.tensor([ids] * k, device=device)
         for j in range(self.max_word_tokens):
             logits = self._forward(x[:, -self._context():])[:, -1].float().cpu()
-            if j == 0:
-                # first token: after a space it must start a word ("▁"/"Ġ"); at a line start it must not
-                mask = self.bad | (self.starts if line_start else ~self.starts)
-            else:
-                mask = self.bad & ~self._enders()   # continue the word, or end it (space / newline / EOT)
-            logits[:, mask] = -float("inf")
-            logits = logits / max(temperature, 1e-5)
-            if top_k:
-                v, _ = torch.topk(logits, min(top_k, logits.shape[-1]), dim=-1)
-                logits[logits < v[:, -1:]] = -float("inf")
-            nxt = torch.multinomial(torch.softmax(logits, -1), 1)[:, 0]
-            for r, t in enumerate(nxt.tolist()):
-                if done[r]:
-                    continue
-                if j > 0 and (self.starts[t] or t in (self.nl, self.eot)):
-                    done[r] = True
-                else:
-                    rows[r].append(t)
+            nxt = self._next_tokens(logits, j, line_start, temperature, top_k)
+            self._collect(rows, done, nxt, j)
             if all(done):
                 break
             x = torch.cat([x, nxt[:, None].to(device)], dim=1)   # finished rows carry junk we ignore
