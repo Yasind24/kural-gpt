@@ -994,6 +994,8 @@ nb6 = [
 
     N = 16                 # candidates per theme (24 is better and 1.5x slower)
     TRIES = 24             # samples per foot inside the decoder
+    TEMP = 0.8             # sampling temperature; higher = more variety, fewer recited kurals
+    TAG = "" if TEMP == 0.8 else f"_T{TEMP}"
     BACKEND = "colab"      # "colab" (Colab Pro, free) or "gemini" (GEMINI_API_KEY)
     RERANK_MODEL = "flash" # the judge that picks: fast and cheap
     EVAL_MODEL = "pro"     # the judge that grades: a different, stronger model, so the
@@ -1081,7 +1083,7 @@ nb6 = [
     ## 4. Write N candidates per theme (resumable)
     """),
     code("""
-    CANDS = "results/rerank_candidates.jsonl"
+    CANDS = f"results/rerank_candidates{TAG}.jsonl"
     done = {}
     if os.path.exists(CANDS):
         for line in open(CANDS, encoding="utf-8"):
@@ -1090,7 +1092,7 @@ nb6 = [
     for j, theme in enumerate(todo):
         have = done.get(theme, [])
         for i in range(len(have), N):
-            text = dec.write(theme, seed=1000 * THEMES.index(theme) + i, tries=TRIES)
+            text = dec.write(theme, seed=1000 * THEMES.index(theme) + i, tries=TRIES, temperature=TEMP)
             have.append({"text": text, "nll": dec.nll_per_token(theme, text)})
         done[theme] = have
         with open(CANDS, "a", encoding="utf-8") as f:
@@ -1134,11 +1136,11 @@ nb6 = [
         print(f"{name:<24}" + "".join(f"{r[k]:>15.0%}" for k, _ in cols)
               + f"{r['judge']['coherence']:>11.2f}{r['judge']['coherence_4plus']:>6.0%}")
     out = {"note": "Step 3a: judge + wide copy check + best-of-N rerank on Agaram + QLoRA (step 2 adapter)",
-           "N": N, "tries": TRIES, "picker": picker.name, "grader": grader.name, "judge_calibration": calib,
+           "N": N, "tries": TRIES, "temperature": TEMP, "picker": picker.name, "grader": grader.name, "judge_calibration": calib,
            "systems": R, "picks": picks, "themes": THEMES,
            "judged_candidates": [[c.to_dict() for c in C[t]] for t in THEMES]}
-    json.dump(out, open("results/rerank_step3.json", "w"), ensure_ascii=False, indent=1)
-    print("saved results/rerank_step3.json")
+    json.dump(out, open(f"results/rerank_step3{TAG}.json", "w"), ensure_ascii=False, indent=1)
+    print(f"saved results/rerank_step3{TAG}.json")
     """),
     md("""
     ## 7. Read them yourself
