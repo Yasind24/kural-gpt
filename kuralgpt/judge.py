@@ -171,8 +171,10 @@ PREFERRED = ("gemini-3-pro", "gemini-2.5-pro", "gemini-3-flash", "gemini-2.5-fla
 def _pick(models: list[str], prefer: str | None) -> str:
     if prefer:
         hit = [m for m in models if prefer in m]
+        if "lite" not in prefer:          # "flash" means Flash, not Flash-Lite
+            hit = [m for m in hit if "lite" not in m] or hit
         if hit:
-            return hit[0]
+            return sorted(hit, key=lambda m: ("preview" in m, m))[0] if len(hit) > 1 else hit[0]
     for p in PREFERRED:
         hit = [m for m in models if p in m and "lite" not in m]
         if hit:
