@@ -266,7 +266,7 @@ if __name__ == "__main__":
     ap = argparse.ArgumentParser()
     ap.add_argument("--ckpt", action="append", default=[])
     ap.add_argument("--tokenizer", default="data/tokenizer.json")
-    ap.add_argument("--refs", default="slm,kural-llm", help="comma list: slm, kural-llm, or none")
+    ap.add_argument("--refs", default="kural-llm", help="comma list: kural-llm, or none")
     ap.add_argument("--poems", type=int, default=500)
     ap.add_argument("--out", default="results/benchmark.json")
     ap.add_argument("--constrained", action="store_true",
@@ -293,8 +293,6 @@ if __name__ == "__main__":
             c.decoder = dec
             models.append(c)
     refs = a.refs.split(",")
-    if "slm" in refs:
-        models.append(HFCausal("thekarthikeyansekar/thirukkural-multilingual-slm", "thirukkural-multilingual-slm"))
     if "kural-llm" in refs:
         models.append(KuralLLM())
     res = run(models, n_poems=a.poems)
