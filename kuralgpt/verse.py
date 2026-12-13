@@ -17,8 +17,10 @@ Reference texts (all downloaded at run time, none stored in this repo):
   - Sentamizh Corpus (indic-corpora/sentamizh-corpus, Apache-2.0): Purananuru, Akananuru,
     Kuruntokai, Natrinai, Silappatikaram, Manimekalai, Thevaram, Divya Prabandham,
     Thirumanthiram (about 65k lines). Its texts were extracted from Project Madurai.
-  - venba5k (RajuKandasamy/venba5k on Hugging Face, GPL-3.0): about 5,000 venbas with
-    commentary, used here only as a lookup list.
+  - venba5k (RajuKandasamy/venba5k on Hugging Face, GPL-3.0): about 5,000 didactic venbas
+    (mostly Naladiyar) with commentary, used here only as a lookup list.
+Not covered: Avvaiyar's Moothurai and Nalvazhi (no openly licensed copy found), so the
+Avvaiyar line above is caught only by the judge's own "source" field, not by this index.
 The poems themselves are centuries old and in the public domain.
 """
 
@@ -144,16 +146,28 @@ def sentamizh_poems(cache: str = "/tmp/sentamizh-corpus") -> dict[str, list[str]
 
 
 def venba5k_all() -> list[str]:
-    """Every poem in venba5k (GPL-3.0), without its commentary. Needs huggingface.co."""
+    """Every poem in venba5k (GPL-3.0; mostly Naladiyar), without headings or commentary.
+
+    Each row is: section headings, sometimes "பாடல்:", the poem, then commentary
+    (குறிப்புரை / பதவுரை / கருத்து / விளக்கம் ...). Needs huggingface.co.
+    """
     from huggingface_hub import hf_hub_download
     raw = open(hf_hub_download("RajuKandasamy/venba5k", "venba.csv", repo_type="dataset"),
                encoding="utf-8").read()
+    stop = re.compile(r"^\s*(குறிப்புரை|பதவுரை|கருத்து|விளக்கம்|பொருள்|உரை)\s*:")
     poems = []
     for r in csv.reader(io.StringIO(raw)):
         cell = r[0] if r else ""
-        m = re.search(r"பாடல்:\s*\n(.*?)\n\s*(குறிப்புரை|பதவுரை|விளக்கம்|பொருள்)", cell, re.S)
-        if m:
-            poems.append(m.group(1).strip())
+        if "பாடல்:" in cell:
+            cell = cell.split("பாடல்:", 1)[1]
+        lines = []
+        for ln in cell.split("\n"):
+            if stop.match(ln):
+                break
+            if len(ln.split()) >= 3 or (lines and ln.strip()):
+                lines.append(ln.strip())     # headings are 1-2 words; poem lines have 3+ feet
+        if len(lines) >= 2:
+            poems.append("\n".join(lines))
     return poems
 
 
