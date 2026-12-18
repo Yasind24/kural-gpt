@@ -18,6 +18,15 @@ The demo shows a meaning in English and Tamil for every couplet that passes the 
 the source kural's meaning when a line is borrowed, or the closest real kural's when the couplet
 is new. Demo source: [`space/`](space/).
 
+## Watch Kural GPT in 18 seconds
+
+Choose கல்வி (Learning), generate 24 attempts, and see how the checker scans
+the seven metrical feet of a new couplet.
+
+<a href="https://raw.githubusercontent.com/Yasind24/kural-gpt/main/assets/kural-gpt-demo.mp4"><img src="assets/kural-gpt-demo.gif" width="420" alt="Kural GPT generating a Tamil couplet on Learning and checking its metre, with Kural 395 shown for comparison"></a>
+
+[Download the MP4](https://raw.githubusercontent.com/Yasind24/kural-gpt/main/assets/kural-gpt-demo.mp4) · [Try the live demo](https://huggingface.co/spaces/yasind24/kural-gpt-demo)
+
 ## Results at a glance
 
 A learning project with honest numbers. It writes **metrically valid couplets; their meaning is
