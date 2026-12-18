@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kural GPT: a tiny GPT that writes Thirukkural couplets</title>
+<style>
+  :root { --ink:#1f1d1a; --muted:#6b645a; --paper:#fbf8f2; --line:#e6dfd2; --ok:#2f7d4f; --bad:#b4442f; --warn:#a46b0f; --accent:#8a3b12; --soft:#f3ede2; }
+  @media (prefers-color-scheme: dark) { :root { --ink:#efe9df; --muted:#a79f92; --paper:#1a1815; --line:#353029; --ok:#6cc08d; --bad:#e57c66; --warn:#e0a84a; --accent:#e39b6b; --soft:#24211c; } }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--paper); color:var(--ink); font:16px/1.55 system-ui, -apple-system, "Segoe UI", "Noto Sans Tamil", sans-serif; }
+  main { max-width: 760px; margin: 0 auto; padding: 32px 20px 64px; }
+  h1 { font-size: 1.9rem; margin: 0 0 4px; letter-spacing: -0.01em; }
+  .sub { color: var(--muted); margin: 0 0 24px; }
+  .controls { display:grid; grid-template-columns: 1fr 90px 110px 165px; gap: 12px; align-items:end; }
+  label { font-size:.82rem; color:var(--muted); display:block; margin-bottom:4px; }
+  select, input, textarea, button { font: inherit; color: inherit; }
+  select, input, textarea { width:100%; padding:8px 10px; border:1px solid var(--line); border-radius:8px; background:transparent; }
+  select option { background: var(--paper); }
+  button { padding:10px 18px; border-radius:8px; border:0; background:var(--accent); color:#fff; cursor:pointer; font-weight:600; }
+  button:disabled { opacity:.55; cursor:progress; }
+  .row { display:flex; gap:12px; align-items:center; margin-top:14px; flex-wrap:wrap; }
+  #status { color:var(--muted); font-size:.9rem; }
+  .tag { display:inline-block; font-size:.78rem; padding:1px 8px; border-radius:99px; border:1px solid var(--line); margin-left:6px; color:var(--warn); }
+  .card { border:1px solid var(--line); border-radius:12px; padding:16px 18px; margin-top:16px; }
+  .kural { font-size:1.35rem; line-height:1.7; margin:0 0 10px; font-family:"Noto Serif Tamil", "Latha", serif; }
+  .verdict { font-weight:600; margin-bottom:8px; }
+  .ok { color:var(--ok); } .bad { color:var(--bad); } .warn { color:var(--warn); }
+  .meaning { background:var(--soft); border-radius:10px; padding:10px 14px; margin:0 0 12px; }
+  .meaning .head { font-size:.8rem; color:var(--muted); margin-bottom:4px; }
+  .meaning .src { font-family:"Noto Serif Tamil", "Latha", serif; font-size:.95rem; margin:2px 0 6px; color:var(--muted); }
+  .meaning p { margin:4px 0; }
+  .meaning .ta { font-size:.95rem; }
+  body.lang-en .meaning .ta, body.lang-ta .meaning .en { display:none; }
+  table { border-collapse:collapse; width:100%; font-size:.88rem; }
+  th, td { text-align:left; padding:4px 8px; border-bottom:1px solid var(--line); }
+  th { color:var(--muted); font-weight:500; }
+  details { margin-top:28px; }
+  summary { cursor:pointer; font-weight:600; }
+  .small { font-size:.85rem; color:var(--muted); }
+  a { color: var(--accent); }
+  @media (max-width: 560px) { .controls { grid-template-columns: 1fr 1fr; } .controls > :first-child { grid-column: 1 / -1; } }
+</style>
+</head>
+<body class="lang-both">
+<main>
+  <h1>Kural GPT ✍️</h1>
+  <p class="sub">A ~14M-parameter GPT, built from scratch, learned Tamil from Wikipedia and then the 1,330 kurals of Thiruvalluvar.
+  Pick a chapter theme and it tries to write a new couplet. A rule-based checker then scans it for <i>kural venba</i> meter:
+  4 + 3 seers, legal feet, and the வெண்டளை links between them. The model runs in your browser.</p>
+
+  <div class="controls">
+    <div><label for="theme">Chapter theme (அதிகாரம்)</label><select id="theme"></select></div>
+    <div><label for="n">Tries</label><input id="n" type="number" min="1" max="40" value="24"></div>
+    <div><label for="temp">Temperature</label><input id="temp" type="number" min="0.3" max="1.3" step="0.05" value="0.8"></div>
+    <div><label for="lang">Meanings in</label><select id="lang"><option value="both">English + தமிழ்</option><option value="en">English</option><option value="ta">தமிழ்</option></select></div>
+  </div>
+  <div class="row"><button id="go" disabled>Write kurals</button><span id="status">Loading the model (about 66 MB, once)…</span></div>
+  <p class="small">Each click writes several tries and shows the ones that pass the meter and aren't borrowed first. The rest are under "Other tries", because most attempts fail.
+  Couplets that pass get a meaning: if a line comes from a real kural, you see that kural's meaning; if the couplet is new, you see the closest real kural in the chapter, since nobody has written a commentary for a verse that is two seconds old.</p>
+  <div id="out"></div>
+  <details id="restbox" style="display:none"><summary id="restsum">Other tries</summary><div id="rest"></div></details>
+
+  <details>
+    <summary>Check any couplet</summary>
+    <p class="small">Paste two lines of Tamil. Try a real kural, then swap two words and watch the links break.</p>
+    <textarea id="txt" rows="2">அகர முதல எழுத்தெல்லாம் ஆதி
+பகவன் முதற்றே உலகு.</textarea>
+    <div class="row"><button id="chk">Check meter</button></div>
+    <div id="chkout"></div>
+  </details>
+
+  <details>
+    <summary>How good is it, honestly?</summary>
+    <p class="small" id="honest">Real kurals pass the strict checker about 97% of the time and random kural words arranged 4 + 3 pass 0.1%.
+    This model gets the strict meter right about 1 time in 12, and writes a valid kural venba that isn't a copy about 1 time in 25 (KuralBench compose: 3.8%). Most misses are about shape, not feet. Valluvar is safe.
+    The checker agrees with KuralBench's <code>venba_check</code> labels on 99.1% of 2,632 items.
+    A new couplet's own meaning is usually thin: the model learned the sound of a kural far better than the sense, which is why the demo shows the closest real kural's meaning instead of inventing one.</p>
+  </details>
+  <p class="small" style="margin-top:28px">Model: <a href="https://huggingface.co/yasind24/kural-gpt">yasind24/kural-gpt</a>.
+  Meter checker: a JavaScript port of <code>kuralgpt/meter.py</code>. Runs with <a href="https://huggingface.co/docs/transformers.js">Transformers.js</a>.
+  Meanings: Mu. Varadarasanar's Tamil commentary and the English explanation from <a href="https://github.com/tk120404/thirukkural">tk120404/thirukkural</a> (Apache-2.0).</p>
+</main>
+
+<script type="module">
+import { check } from "./meter.js";
+import { AutoTokenizer, AutoModelForCausalLM } from "https://cdn.jsdelivr.net/npm/@huggingface/transformers@3.7.1";
+
+const MODEL = "yasind24/kural-gpt";
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const themes = await (await fetch("./themes.json")).json();
+// Meanings from tk120404/thirukkural (Apache-2.0), pinned to a commit: mv = Mu. Varadarasanar's Tamil commentary, explanation = English.
+// meanings.kurals[n-1] = [Tamil, English]; meanings.chapters[i] = [ta, en, first kural, last kural].
+const TK = "https://raw.githubusercontent.com/tk120404/thirukkural/cf3ff6c5a73c23b4092913156830457caab65fd4/";
+const meanings = { kurals: [], chapters: [] };
+try {
+  const [tk, detail] = await Promise.all([fetch(TK + "thirukkural.json").then(r => r.json()), fetch(TK + "detail.json").then(r => r.json())]);
+  for (const k of tk.kural) meanings.kurals[k.Number - 1] = [k.mv.trim(), k.explanation.trim()];
+  for (const p of detail[0].section.detail) for (const g of p.chapterGroup.detail) for (const c of g.chapters.detail)
+    meanings.chapters[c.number - 1] = [c.name, c.translation, c.start, c.end];
+} catch (e) { console.warn("could not load meanings", e); }
+// Kural text (CC0) from KuralBench, pinned to a commit, used to flag borrowed lines and to find the closest real kural.
+const KURALS_URL = "https://raw.githubusercontent.com/Kural-Bench/kural-bench/dfef18b2ac262413ef46c4636ca4e6576a634d10/source/kurals.jsonl";
+let kurals = [];
+try {
+  kurals = (await (await fetch(KURALS_URL)).text()).trim().split("\n").map(l => JSON.parse(l)).map(k => [k.number, k.lines_ta.join("\n")]);
+} catch (e) { console.warn("could not load kurals for the copy check", e); }
+const clean = w => w.replace(/[.,;:!?'"()\-–—]/g, "");
+const runs4 = new Map(), whole = new Map(), lineMap = new Map(), textOf = new Map(), grams = new Map();
+const gramSet = t => { const s = [...clean(t).replace(/\s+/g, "")]; const g = new Set(); for (let i = 0; i + 3 <= s.length; i++) g.add(s.slice(i, i + 3).join("")); return g; };
+for (const [num, t] of kurals) {
+  textOf.set(num, t); grams.set(num, gramSet(t));
+  for (const ln of t.split("\n")) { const k = ln.split(/\s+/).map(clean).filter(Boolean).join(" "); if (!lineMap.has(k)) lineMap.set(k, num); }
+  const ws = t.split(/\s+/).map(clean).filter(Boolean);
+  whole.set(ws.join(" "), num);
+  for (let i = 0; i + 4 <= ws.length; i++) { const k = ws.slice(i, i + 4).join(" "); if (!runs4.has(k)) runs4.set(k, num); }
+}
+function borrowed(lines) {
+  const ws = lines.join(" ").split(/\s+/).map(clean).filter(Boolean);
+  if (whole.has(ws.join(" "))) return { exact: true, num: whole.get(ws.join(" ")) };
+  for (const ln of lines) { const k = ln.split(/\s+/).map(clean).filter(Boolean).join(" "); if (lineMap.has(k)) return { exact: false, num: lineMap.get(k), line: true }; }
+  for (let i = 0; i + 4 <= ws.length; i++) { const k = ws.slice(i, i + 4).join(" "); if (runs4.has(k)) return { exact: false, num: runs4.get(k) }; }
+  return null;
+}
+// Closest real kural by shared letter 3-grams (Dice). A near-copy of any kural wins; otherwise the closest in the chosen chapter.
+function closest(lines, chapter) {
+  const g = gramSet(lines.join(" "));
+  const best = (lo, hi) => {
+    let num = null, top = -1;
+    for (let n = lo; n <= hi; n++) {
+      const h = grams.get(n); if (!h) continue;
+      let shared = 0; for (const x of g) if (h.has(x)) shared++;
+      const score = (2 * shared) / (g.size + h.size || 1);
+      if (score > top) { top = score; num = n; }
+    }
+    return [num, top];
+  };
+  const [any, anyScore] = best(1, 1330);
+  if (chapter == null || !meanings.chapters[chapter] || anyScore >= 0.5) return any;
+  return best(...meanings.chapters[chapter].slice(2, 4))[0];
+}
+function chapterOf(num) { return meanings.chapters.findIndex(c => num >= c[2] && num <= c[3]); }
+
+function meaningBox(lines, chapter, b) {
+  if (!meanings.kurals.length || !kurals.length) return "";
+  let num, head, showSource;
+  if (b) {
+    num = b.num; showSource = !b.exact;
+    head = b.exact ? `Meaning of kural ${num}` : `Meaning of kural ${num}, which this borrows from`;
+  } else {
+    num = closest(lines, chapter); showSource = true;
+    if (num == null) return "";
+    const ch = meanings.chapters[chapterOf(num)];
+    head = `A new couplet, so no commentary exists yet. Closest real kural${ch ? ` in “${esc(ch[1])}”` : ""}: kural ${num}`;
+  }
+  const m = meanings.kurals[num - 1]; if (!m) return "";
+  const src = showSource && textOf.has(num) ? `<div class="src">${esc(textOf.get(num)).replace("\n", "<br>")}</div>` : "";
+  return `<div class="meaning"><div class="head">${head}</div>${src}<p class="en">${esc(m[1])}</p><p class="ta">${esc(m[0])}</p></div>`;
+}
+
+function render(text, c = check(text), chapter = null) {
+  const b = borrowed(c.lines);
+  const tag = b ? `<span class="tag">${b.exact ? "exact copy of" : b.line ? "reuses a whole line of" : "borrows 4+ words from"} kural ${b.num}</span>` : "";
+  const verdict = c.strict ? `<div class="verdict ok">✓ Valid kural venba${tag}</div>`
+    : c.shape ? `<div class="verdict warn">Right shape, but the meter breaks${tag}</div>`
+    : `<div class="verdict bad">✗ Not a 4 + 3 couplet${tag}</div>`;
+  const meaning = c.strict ? meaningBox(c.lines, chapter, b) : "";
+  const rows = c.feet.map(f => `<tr><td>${esc(f.word)}</td><td>${f.asai.map(a => a === "N" ? "நேர்" : "நிரை").join(" · ")}</td>
+    <td>${f.name}</td><td class="${f.footOk ? "ok" : "bad"}">${f.footOk ? "✓" : "✗"}</td>
+    <td class="${f.linkOk === null ? "" : f.linkOk ? "ok" : "bad"}">${f.linkOk === null ? "" : f.linkOk ? "✓" : "✗"}</td></tr>`).join("");
+  const table = rows ? `<table><tr><th>seer</th><th>asai</th><th>foot</th><th>foot ok</th><th>link (தளை)</th></tr>${rows}</table>` : "";
+  const body = c.lines.length ? c.lines.map(esc).join("<br>") : "(empty)";
+  return `<div class="card"><p class="kural">${body}</p>${verdict}${meaning}${table}</div>`;
+}
+
+themes.forEach((t, i) => {
+  const o = document.createElement("option"); o.value = String(i);
+  const en = meanings.chapters[i] ? meanings.chapters[i][1] : "";
+  o.textContent = en ? `${t} · ${en}` : t;
+  if (t === "கல்வி") o.selected = true;
+  $("theme").append(o);
+});
+$("lang").onchange = () => { document.body.className = "lang-" + $("lang").value; };
+
+$("chk").onclick = () => { $("chkout").innerHTML = render($("txt").value); };
+
+let tok, model;
+try {
+  tok = await AutoTokenizer.from_pretrained(MODEL);
+  model = await AutoModelForCausalLM.from_pretrained(MODEL, { dtype: "fp32" });
+  $("status").textContent = "Ready."; $("go").disabled = false;
+} catch (e) {
+  $("status").textContent = "Could not load the model: " + e.message;
+  $("go").disabled = true;
+}
+
+$("go").onclick = async () => {
+  $("go").disabled = true; $("out").innerHTML = ""; $("rest").innerHTML = ""; $("restbox").style.display = "none";
+  const n = Math.max(1, Math.min(40, +$("n").value || 24));
+  const temperature = +$("temp").value || 0.8;
+  const chapter = +$("theme").value;
+  const prompt = "<|endoftext|>அதிகாரம்: " + themes[chapter] + "\n";
+  const results = [];
+  for (let i = 0; i < n; i++) {
+    $("status").textContent = `Writing try ${i + 1} of ${n}…`;
+    const inputs = tok(prompt);
+    const out = await model.generate({ ...inputs, do_sample: true, temperature, top_k: 50, max_new_tokens: 50, eos_token_id: 0 });
+    const ids = Array.from(out.tolist()[0]).slice(inputs.input_ids.dims[1]).map(Number);
+    const text = tok.decode(ids, { skip_special_tokens: true });
+    const c = check(text);
+    const rank = c.strict ? (borrowed(c.lines) ? 1 : 0) : c.shape ? 2 : 3;
+    results.push({ text, c, rank });
+  }
+  const seen = new Set();
+  const uniq = results.filter(r => { const k = r.c.lines.join("\n"); if (seen.has(k)) return false; seen.add(k); return true; });
+  results.length = 0; results.push(...uniq);
+  results.sort((a, b) => a.rank - b.rank);
+  const good = results.filter(r => r.rank <= 1), rest = results.filter(r => r.rank > 1);
+  const nNew = results.filter(r => r.rank === 0).length;
+  $("out").innerHTML = good.length ? good.map(r => render(r.text, r.c, chapter)).join("")
+    : `<div class="card">No try passed the meter this time. Valluvar remains undefeated. Press again, or see the other tries below.</div>`;
+  $("rest").innerHTML = rest.map(r => render(r.text, r.c, chapter)).join("");
+  $("restsum").textContent = `Other tries (${rest.length})`;
+  $("restbox").style.display = rest.length ? "" : "none";
+  $("status").textContent = `${nNew} new valid kural${nNew === 1 ? "" : "s"} out of ${n} tries (${results.length} distinct). Press again for more.`;
+  $("go").disabled = false;
+};
+</script>
+</body>
+</html>

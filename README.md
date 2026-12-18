@@ -14,6 +14,10 @@ meter exam**. No `from_pretrained`, no magic: every piece is small enough to rea
 **Try it in your browser:** [Kural GPT demo](https://huggingface.co/spaces/yasind24/kural-gpt-demo) ·
 **Weights:** [yasind24/kural-gpt](https://huggingface.co/yasind24/kural-gpt) on Hugging Face
 
+The demo shows a meaning in English and Tamil for every couplet that passes the meter check:
+the source kural's meaning when a line is borrowed, or the closest real kural's when the couplet
+is new. Demo source: [`space/`](space/).
+
 ## Results at a glance
 
 A learning project with honest numbers. It writes **metrically valid couplets; their meaning is
@@ -63,6 +67,7 @@ kuralgpt/
   judge.py      LLM judge for meaning (on-theme, grammar, sense, gloss)
   verse.py      letter-level copy check against classical Tamil verse
   rerank.py     best-of-N: filter copies, let the judge pick, evaluate
+space/          the browser demo (Transformers.js, meter checker in JS, kural meanings)
 ```
 
 ## Running it
