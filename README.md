@@ -11,6 +11,9 @@ meter exam**. No `from_pretrained`, no magic: every piece is small enough to rea
 > நிற்க அதற்குத் தக." (Kural 391)
 > *Learn thoroughly what should be learnt, then live by it.* Good advice for a model, too.
 
+**Try it in your browser:** [Kural GPT demo](https://huggingface.co/spaces/yasind24/kural-gpt-demo) ·
+**Weights:** [yasind24/kural-gpt](https://huggingface.co/yasind24/kural-gpt) on Hugging Face
+
 ## Results at a glance
 
 A learning project with honest numbers. It writes **metrically valid couplets; their meaning is
