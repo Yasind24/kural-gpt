@@ -1,0 +1,32 @@
+namespace kural.meter
+
+fn units(word: str) -> str {
+    let out: str = ""
+    for a in asai(letters(word)) { out.push(match a { .Ner => "N", .Nirai => "R" }) }
+    out
+}
+
+test "words split into ner and nirai" {
+    assert units("நாள்") == "N"
+    assert units("மலர்") == "R"
+    assert units("காசு") == "NN"
+    assert units("பிறப்பு") == "RN"
+}
+
+test "kural 11 scans only with the final u dropped" {
+    let r = check("வான்நின்று உலகம் வழங்கி வருதலால்\nதான்அமிழ்தம் என்றுணரற் பாற்று.")
+    assert r.shape && r.tamil && r.strict
+    assert r.feet[0].asai.len() == 2
+    assert r.feet[0].elided
+}
+
+test "a word-swapped fake has legal feet but broken links" {
+    let r = check("கற்றதனால் ஆய பயனென்கொல் தொழாஅர்\nநற்றாள் வாலறிவன் எனின்.")
+    assert r.simple && !r.strict
+}
+
+test "other shapes are refused, not crashed on" {
+    assert check("").lines.is_empty() && !check("").tamil
+    assert !check("hello world").shape && !check("hello world").tamil
+    assert !check(" \n\n கற்க \n").shape
+}

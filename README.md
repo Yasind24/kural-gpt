@@ -79,6 +79,9 @@ kuralgpt/
 space/          the browser demo (Transformers.js, meter checker in JS, kural meanings)
 ```
 
+The meter exam also runs in the browser: [`blood/`](blood/) is a port of `meter.py` to the Blood
+language, compiled to WebAssembly and checked against the Python version.
+
 ## Running it
 
 **On Colab** (free): open a notebook from the table above in Colab

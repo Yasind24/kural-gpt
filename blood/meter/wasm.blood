@@ -1,0 +1,47 @@
+/// The browser's way in: one export, UTF-8 text in and JSON out.
+namespace kural.wasm
+
+fn push_bool(mut out: std.bytes.Bytes, name: str, value: bool) {
+    out.push_str(name)
+    out.push_str(if value { "true" } else { "false" })
+}
+
+/// Words are left out on purpose: the page already has them, so nothing here needs escaping.
+pub fn to_json(r: kural.meter.Report) -> std.bytes.Bytes {
+    let out = std.bytes.Bytes.with_capacity(1024)
+    out.push_str("{\"lines\":[")
+    for i in 0..r.lines.len() {
+        if i > 0 { out.push_str(",") }
+        out.push_u64(r.lines[i])
+    }
+    push_bool(mut out, "],\"shape\":", r.shape)
+    push_bool(mut out, ",\"tamil\":", r.tamil)
+    push_bool(mut out, ",\"simple\":", r.simple)
+    push_bool(mut out, ",\"strict\":", r.strict)
+    out.push_str(",\"feet\":[")
+    for i in 0..r.feet.len() {
+        out.push_str(if i > 0 { ",{\"letters\":\"" } else { "{\"letters\":\"" })
+        for l in r.feet[i].letters {
+            out.push_str(match l { .Short => "S", .Long => "L", .Mute => "C" })
+        }
+        out.push_str("\",\"asai\":\"")
+        for a in r.feet[i].asai { out.push_str(match a { .Ner => "N", .Nirai => "R" }) }
+        push_bool(mut out, "\",\"elided\":", r.feet[i].elided)
+        push_bool(mut out, ",\"footOk\":", r.feet[i].foot_ok)
+        push_bool(mut out, ",\"linkOk\":", r.feet[i].link_ok)
+        out.push_str("}")
+    }
+    out.push_str("]}")
+    out
+}
+
+/// Checks `text` and writes the JSON report into `out`. Returns its length, -1 if `text` is not
+/// UTF-8, or -2 if `out` is too small.
+@export("kural_check")
+pub fn kural_check(text: [u8], mut out: [u8]) -> i32 {
+    let s = std.text.from_utf8_slice(text) catch { Malformed { .. } => return -1 }
+    let json = to_json(kural.meter.check(s))
+    if json.len() > out.len() { return -2 }
+    for i in 0..json.len() { out[i] = json.view_of()[i] }
+    json.len().to_i32()
+}
