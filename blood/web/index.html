@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Kural meter checker</title>
+<meta name="claude:search" content="A checker for the meter of Tamil Thirukkural couplets (kural venba). You type or paste two lines of Tamil and it splits each of the seven words into ner and nirai units, then shows which feet are legal and which links between feet hold or break. Dark plum page with gold and orange, with the couplet drawn as seven linked tiles. A prosody or scansion tool that runs in the browser.">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,700;9..144,800&family=Inter:wght@400;600&family=Noto+Serif+Tamil:wght@500;700&display=swap">
+<style>
+:root{color-scheme:dark;--plum:#2a0f1f;--deep:#1e0915;--tile:#421a30;--gold:#f5b63c;--ember:#ff7a4d;--cream:#fbf3e4;--soft:#e0c6b8;--ta:"Noto Serif Tamil","Tamil Sangam MN",Latha,serif}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--plum);color:var(--cream);font:16px/1.55 Inter,system-ui,sans-serif;overflow-x:clip}
+.band{padding:clamp(28px,4vw,56px) max(16px,calc((100vw - 1120px)/2))}
+h1,h2{font-family:Fraunces,Georgia,serif;font-weight:800;line-height:1.05;margin:0;text-wrap:balance}
+h1{font-size:clamp(32px,5vw,48px)}h2{font-size:clamp(26px,3.4vw,34px)}
+p{max-width:66ch;margin:12px 0}
+.lead{color:var(--soft)}
+[lang=ta]{font-family:var(--ta)}
+textarea{display:block;width:100%;margin-top:20px;padding:16px 18px;border:2px solid #7a4058;border-radius:10px;background:var(--deep);color:var(--cream);font:500 clamp(18px,2.6vw,26px)/1.7 var(--ta);resize:vertical;field-sizing:content;min-height:4.4em}
+:focus-visible{outline:3px solid var(--gold);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+button{min-height:44px;padding:8px 16px;border:1px solid #7a4058;border-radius:8px;background:none;color:var(--cream);font:600 15px Inter,system-ui,sans-serif;cursor:pointer}
+button:hover:enabled{background:var(--tile)}button:disabled{opacity:.45;cursor:default}
+#break{background:var(--gold);border-color:var(--gold);color:var(--plum)}#break:hover:enabled{background:#ffca63}
+#verdict{font:700 clamp(22px,3vw,28px)/1.25 Fraunces,Georgia,serif;margin:30px 0 14px;max-width:none}
+.pass{color:var(--gold)}.fail{color:var(--ember)}
+.line{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin-top:12px}
+.foot{position:relative;margin-right:26px;padding:14px 12px;border-radius:10px;background:var(--tile);border:2px solid transparent;text-align:center}
+.foot.bad{border-color:var(--ember)}
+.word{display:block;font:700 clamp(17px,2vw,23px)/1.5 var(--ta);overflow-wrap:anywhere}
+.units{display:flex;justify-content:center;gap:9px;height:20px;align-items:center;margin:6px 0 4px}
+.units span{display:flex;gap:3px}.units i{height:7px;width:22px;border-radius:4px;background:var(--gold)}.units .R i{width:9px}
+.name{font-size:14px;color:var(--soft)}
+.link{position:absolute;left:100%;top:50%;width:28px;height:4px;margin-left:2px;margin-top:-2px;background:var(--gold)}
+.link.no{background:none;margin-top:-13px;height:26px;color:var(--ember);font:700 22px/26px Inter,sans-serif;text-align:center}
+#why{margin:18px 0 0;padding:0;list-style:none}#why li{max-width:74ch;margin:8px 0;padding-left:26px;position:relative}#why li::before{content:"×";position:absolute;left:4px;color:var(--ember);font-weight:700}
+.key{display:flex;flex-wrap:wrap;gap:8px 26px;margin-top:20px;color:var(--soft);font-size:14px}.key .units{display:inline-flex;margin:0 6px 0 0;vertical-align:middle;height:auto}
+.light{background:var(--cream);color:var(--plum)}.light a{color:#a33208}
+.rules{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:28px;margin-top:22px}.rules b{font-size:18px}.rules p{margin:6px 0}
+.bar{display:grid;grid-template-columns:150px minmax(0,1fr) 64px;gap:14px;align-items:center;margin:12px 0;max-width:820px}
+.bar div{height:22px;background:#ecdcc4;border-radius:4px;overflow:hidden}.bar div i{display:block;height:100%;background:#c2410c}.bar b{font-size:19px}
+.cols{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 48px;margin-top:18px}
+@media(max-width:760px){.foot{margin-right:22px;padding:14px 4px}.word{font-size:16px}.link{width:24px}.line{grid-template-columns:repeat(2,minmax(0,1fr));row-gap:12px}.rules,.cols{grid-template-columns:minmax(0,1fr);gap:16px}.bar{grid-template-columns:92px minmax(0,1fr) 58px}}
+</style>
+</head>
+<body>
+<main class="band">
+<h1>Kural meter checker</h1>
+<p class="lead">Type a couplet in Tamil, four words and then three. Every word must have a legal rhythm, and must link to the next one.</p>
+<textarea id="text" lang="ta" rows="2" spellcheck="false" aria-label="Your couplet, in Tamil"></textarea>
+<div class="row" id="tools"><button id="break">Swap two words</button><button id="undo" disabled>Undo</button></div>
+<p id="verdict" role="status">Loading the checker…</p>
+<div id="feet"></div>
+<ul id="why"></ul>
+<div class="key"><span><span class="units"><span class="N"><i></i></span></span>ner (<span lang="ta">நேர்</span>), one beat</span><span><span class="units"><span class="R"><i></i><i></i></span></span>nirai (<span lang="ta">நிரை</span>), a quick pair</span><span>gold line: the link holds</span></div>
+</main>
+<section class="band light">
+<h2>What it listens for</h2>
+<div class="rules">
+<div><b>Units</b><p>A short letter followed by another vowelled letter makes a nirai. Anything else makes a ner. Consonants with a dot add no beat.</p></div>
+<div><b>Feet</b><p>The first six words need two units, or three ending in ner. The last word needs one unit, or two ending in “u”.</p></div>
+<div><b>Links (<span lang="ta">தளை</span>)</b><p>After a two-unit word, a ner ending calls for a nirai start, and a nirai ending for a ner start. After a three-unit word, the next starts with ner.</p></div>
+</div>
+</section>
+<section class="band light" style="padding-top:0">
+<h2>How good is its ear?</h2>
+<div class="bar"><span>Real kurals</span><div><i style="width:93.8%"></i></div><b>93.8%</b></div>
+<div class="bar"><span>Shuffled words</span><div><i style="width:.14%"></i></div><b>0.1%</b></div>
+<p>Share that pass: 1,247 of 1,330 real kurals, and 7 of 5,000 made by shuffling their words. About half of the real kurals that fail pass in another edition that splits the words differently. It judges rhythm only, so nonsense with good rhythm still passes.</p>
+<div class="cols">
+<p>The checker is written in Blood, a language that went public in December 2026, and runs in your browser as a 42 KB WebAssembly module. Your text never leaves the page.</p>
+<p>It gave the same answer as the original Python checker on all 16,333 test texts. The code is in <a href="https://github.com/Yasind24/kural-gpt">kural-gpt</a>, next to the small language model it was first built to grade.</p>
+</div>
+</section>
+<script type="module">
+import { loadMeter } from "./meter.js";
+
+const KURALS = [
+  ["Kural 391", "கற்க கசடறக் கற்பவை கற்றபின்\nநிற்க அதற்குத் தக."],
+  ["Kural 1", "அகர முதல எழுத்தெல்லாம் ஆதி\nபகவன் முதற்றே உலகு."],
+  ["Kural 101", "செய்யாமல் செய்த உதவிக்கு வையகமும்\nவானகமும் ஆற்றல் அரிது."],
+  ["Kural 788", "உடுக்கை இழந்தவன் கைபோல ஆங்கே\nஇடுக்கண் களைவதாம் நட்பு."],
+];
+const NAMES = { N: "நாள்", R: "மலர்", NN: "தேமா", RN: "புளிமா", NR: "கூவிளம்", RR: "கருவிளம்",
+  NNN: "தேமாங்காய்", RNN: "புளிமாங்காய்", NRN: "கூவிளங்காய்", RRN: "கருவிளங்காய்" };
+const UNIT = { N: "ner", R: "nirai" };
+const $ = id => document.getElementById(id);
+const el = (tag, cls, text) => {
+  const e = document.createElement(tag);
+  if (cls) e.className = cls;
+  if (text) e.textContent = text;
+  return e;
+};
+const box = $("text"), past = [];
+let check;
+
+const words = text => text.trim().split(/\s+/).filter(Boolean);
+const bare = w => w.replace(/[.,;:!?'"()\-–—]+$/, "");
+const count = n => n === 1 ? "one unit" : `${n} units`;
+
+function name(foot, last) {
+  if (last && foot.asai === "NN") return "காசு";
+  if (last && foot.asai === "RN") return "பிறப்பு";
+  return foot.footOk ? NAMES[foot.asai] : "";
+}
+
+function reasons(feet, ws) {
+  const out = [];
+  feet.forEach((f, i) => {
+    const w = bare(ws[i]), a = f.asai;
+    if (!f.footOk) {
+      out.push(i === 6
+        ? `${w} can't end a kural. It has ${count(a.length)}, and the last word needs one, or two ending in “u”.`
+        : a.length === 3 ? `${w} has three units but ends in nirai. A three-unit word must end in ner.`
+        : `${w} has ${count(a.length)}. It needs two, or three ending in ner.`);
+    } else if (!f.linkOk && feet[i + 1].asai) {
+      const want = a.length === 3 || a.at(-1) === "R" ? "N" : "R";
+      const how = a.length === 3 ? "has three units" : `ends in ${UNIT[a.at(-1)]}`;
+      out.push(`${w} ${how}, so the next word must start with ${UNIT[want]}. ${bare(ws[i + 1])} starts with ${UNIT[feet[i + 1].asai[0]]}.`);
+    }
+  });
+  return out;
+}
+
+function tile(f, w, i) {
+  const t = el("div", f.footOk ? "foot" : "foot bad"), u = el("div", "units");
+  const word = el("span", "word", w), label = el("span", "name", name(f, i === 6) || "not a legal foot");
+  word.lang = "ta";
+  if (f.footOk) label.lang = "ta";
+  for (const a of f.asai) {
+    const s = el("span", a);
+    s.append(...(a === "R" ? [el("i"), el("i")] : [el("i")]));
+    u.append(s);
+  }
+  u.role = "img";
+  u.ariaLabel = [...f.asai].map(a => UNIT[a]).join(", ") || "no units";
+  t.append(word, u, label);
+  if (i < 6) {
+    const l = el("span", f.linkOk ? "link" : "link no", f.linkOk ? "" : "×");
+    l.role = "img";
+    l.ariaLabel = f.linkOk ? "links to the next word" : "does not link to the next word";
+    t.append(l);
+  }
+  return t;
+}
+
+function say(text, cls = "") { $("verdict").textContent = text; $("verdict").className = cls; }
+
+function show() {
+  if (!check) return;
+  $("feet").replaceChildren();
+  $("why").replaceChildren();
+  // Some keyboards type ொ as two marks; the meter expects one.
+  const text = box.value.normalize("NFC"), ws = words(text);
+  $("break").disabled = ws.length !== 7;
+  if (!ws.length) return say("Type a couplet, or pick a real one above.");
+  let r;
+  try { r = check(text); } catch (e) { return say(`Could not check this: ${e.message}.`, "fail"); }
+  if (!r.shape) return say(`A kural is two lines of 4 and 3 words. This has ${r.lines.length === 1 ? `${ws.length === 1 ? "one word" : `${ws.length} words`} on one line` : r.lines.join(" + ")}.`, "fail");
+  if (!r.tamil) say("Some of these words aren't in Tamil letters.", "fail");
+  else if (r.strict) say("It scans. This is a valid kural venba.", "pass");
+  else {
+    const n = reasons(r.feet, ws).length;
+    say(n === 1 ? "The meter breaks in one place." : `The meter breaks in ${n} places.`, "fail");
+  }
+  for (const [a, b] of [[0, 4], [4, 7]]) {
+    const line = el("div", "line");
+    for (let i = a; i < b; i++) line.append(tile(r.feet[i], ws[i], i));
+    $("feet").append(line);
+  }
+  $("why").append(...reasons(r.feet, ws).map(t => el("li", "", t)));
+}
+
+function set(text) {
+  if (text === box.value) return;
+  past.push(box.value);
+  $("undo").disabled = false;
+  box.value = text;
+  show();
+}
+
+function swapTwo() {
+  const ws = words(box.value), end = ws[6].slice(bare(ws[6]).length);
+  ws[6] = bare(ws[6]);
+  const i = Math.floor(Math.random() * 7), j = (i + 1 + Math.floor(Math.random() * 6)) % 7;
+  [ws[i], ws[j]] = [ws[j], ws[i]];
+  set(`${ws.slice(0, 4).join(" ")}\n${ws.slice(4).join(" ")}${end}`);
+}
+
+for (const [label, text] of KURALS) {
+  const b = el("button", "", label);
+  b.onclick = () => set(text);
+  $("tools").append(b);
+}
+$("break").onclick = swapTwo;
+$("undo").onclick = () => { box.value = past.pop(); $("undo").disabled = !past.length; show(); };
+box.addEventListener("input", show);
+
+const hot = window.claude?.hot;
+hot?.snapshot?.(() => ({ text: box.value }));
+const start = data => { box.value = data?.text ?? KURALS[0][1]; show(); };
+hot?.ready ? hot.ready(start) : start(hot?.data);
+
+try {
+  const res = await fetch("./meter.wasm");
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  check = await loadMeter(await res.arrayBuffer());
+  show();
+} catch (e) {
+  say(`The checker did not load (${e.message}). Try reloading the page.`, "fail");
+}
+</script>
+</body>
+</html>

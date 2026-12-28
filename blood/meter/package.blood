@@ -1,0 +1,8 @@
+Package {
+    name: "kural-meter"
+    version: "0.1.0"
+    src: "."
+    entry: "kural.wasm.kural_check"
+    caps: []
+    ffi: Ffi { symbols: ["kural_check"] }
+}
